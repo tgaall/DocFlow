@@ -8,7 +8,6 @@ class AssignmentBase(BaseModel):
     organization_id: int
     practice_id: int
     supervisor_id: Optional[int] = None
-    practice_form: Optional[str] = None
     type_of_study: Optional[str] = None
     payment_type: Optional[str] = None
     grade: Optional[str] = None
@@ -23,7 +22,6 @@ class AssignmentUpdate(BaseModel):
     """Схема для обновления назначения"""
     organization_id: Optional[int] = None
     supervisor_id: Optional[int] = None
-    practice_form: Optional[str] = None
     type_of_study: Optional[str] = None
     payment_type: Optional[str] = None
     grade: Optional[str] = None
@@ -46,6 +44,5 @@ class MassAssignmentCreate(BaseModel):
     organization_id: int
     practice_id: int
     supervisor_id: Optional[int] = None
-    practice_form: Optional[str] = None
     type_of_study: Optional[str] = None
     payment_type: Optional[str] = None

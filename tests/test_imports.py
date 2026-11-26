@@ -14,6 +14,7 @@ from src.db.base import Base
 from src.db.bootstrap import migrate_legacy_schema
 from src.models.domain import Practice
 from src.models.auth import User
+from src.repositories.students import GroupRepository, StudentRepository
 from src.routers.imports import import_gradesheet_endpoint
 from src.routers.practices import create_practice
 from src.schemas.imports import ImportResult, PracticeCreate
@@ -25,17 +26,29 @@ from src.services.imports import (
 )
 
 
-def make_student_workbook() -> bytes:
+def make_student_workbook(
+    group: str = "БПО09и-25-03",
+    include_direction: bool = True,
+    first_direction: str = "бюджет",
+) -> bytes:
     workbook = Workbook()
     sheet = workbook.active
-    sheet["B4"] = "Список студентов группы БПО09и-25-03"
-    for column, value in enumerate(
-        ["№", "Фамилия, имя, отчество", "Направление", "Номер зачетки"],
-        start=1,
-    ):
+    sheet["B4"] = f"Список студентов группы {group}"
+    headers = ["№", "Фамилия, имя, отчество"]
+    if include_direction:
+        headers.append("Направление")
+    headers.append("Номер зачетки")
+    for column, value in enumerate(headers, start=1):
         sheet.cell(row=5, column=column, value=value)
-    sheet.append([1, "Иванов Иван Иванович", "бюджет", 251758])
-    sheet.append([2, "Петров Петр Петрович", "платное", 251762])
+    first_row = [1, "Иванов Иван Иванович"]
+    second_row = [2, "Петров Петр Петрович"]
+    if include_direction:
+        first_row.append(first_direction)
+        second_row.append("платное")
+    first_row.append(251758)
+    second_row.append(251762)
+    sheet.append(first_row)
+    sheet.append(second_row)
 
     buffer = io.BytesIO()
     workbook.save(buffer)
@@ -49,8 +62,19 @@ class ImportParsingTests(unittest.TestCase):
         self.assertEqual(
             records,
             [
-                (6, "Иванов Иван Иванович", "БПО09и-25-03", 251758),
-                (7, "Петров Петр Петрович", "БПО09и-25-03", 251762),
+                (6, "Иванов Иван Иванович", "БПО09и-25-03", 251758, "бюджет"),
+                (7, "Петров Петр Петрович", "БПО09и-25-03", 251762, "платное"),
+            ],
+        )
+
+    def test_reads_workbook_without_direction_column(self) -> None:
+        records = _read_excel(make_student_workbook(include_direction=False))
+
+        self.assertEqual(
+            records,
+            [
+                (6, "Иванов Иван Иванович", "БПО09и-25-03", 251758, None),
+                (7, "Петров Петр Петрович", "БПО09и-25-03", 251762, None),
             ],
         )
 
@@ -174,6 +198,86 @@ class ImportDatabaseTests(unittest.IsolatedAsyncioTestCase):
                 async with session_factory() as session:
                     result = await import_organizations(session, organization_file, user_id)
                     self.assertEqual((result.created, result.skipped), (0, 2))
+            finally:
+                await engine.dispose()
+
+    async def test_student_import_persists_and_updates_type_of_study(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            database_path = Path(temp_dir) / "test.db"
+            engine = create_async_engine(f"sqlite+aiosqlite:///{database_path}")
+            try:
+                async with engine.begin() as connection:
+                    await connection.run_sync(Base.metadata.create_all)
+
+                session_factory = async_sessionmaker(engine, expire_on_commit=False)
+                async with session_factory() as session:
+                    user = User(username="study-owner", hashed_password="hash")
+                    session.add(user)
+                    await session.flush()
+                    user_id = user.user_id
+                    await import_students(session, make_student_workbook(), user_id)
+
+                async with session_factory() as session:
+                    students = await StudentRepository(
+                        session, user_id=user_id
+                    ).get_students()
+                    self.assertEqual(
+                        {student.record_book: student.type_of_study for student in students},
+                        {251758: "бюджет", 251762: "платное"},
+                    )
+
+                async with session_factory() as session:
+                    await import_students(
+                        session,
+                        make_student_workbook(first_direction="платное"),
+                        user_id,
+                    )
+
+                async with session_factory() as session:
+                    students = await StudentRepository(
+                        session, user_id=user_id
+                    ).get_students()
+                    self.assertEqual(
+                        {student.record_book: student.type_of_study for student in students},
+                        {251758: "платное", 251762: "платное"},
+                    )
+            finally:
+                await engine.dispose()
+
+    async def test_student_import_reassigns_existing_record_books_to_new_group(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            database_path = Path(temp_dir) / "test.db"
+            engine = create_async_engine(f"sqlite+aiosqlite:///{database_path}")
+            try:
+                async with engine.begin() as connection:
+                    await connection.run_sync(Base.metadata.create_all)
+
+                session_factory = async_sessionmaker(engine, expire_on_commit=False)
+                async with session_factory() as session:
+                    user = User(username="reassign-owner", hashed_password="hash")
+                    session.add(user)
+                    await session.flush()
+                    user_id = user.user_id
+                    await import_students(session, make_student_workbook(), user_id)
+
+                async with session_factory() as session:
+                    result = await import_students(
+                        session, make_student_workbook("БПО09и-26-01"), user_id
+                    )
+                    self.assertEqual((result.created, result.skipped), (0, 2))
+
+                async with session_factory() as session:
+                    group_repo = GroupRepository(session, user_id=user_id)
+                    new_group = await group_repo.get_group("БПО09и-26-01")
+                    self.assertIsNotNone(new_group)
+                    self.assertEqual(new_group.year, 2026)
+                    students = await StudentRepository(
+                        session, user_id=user_id
+                    ).get_students(group_id=new_group.id)
+                    self.assertEqual(
+                        sorted(student.record_book for student in students),
+                        [251758, 251762],
+                    )
             finally:
                 await engine.dispose()
 

@@ -184,7 +184,6 @@ class AssignmentRepository:
         organization_id: int,
         practice_id: int,
         supervisor_id: int | None = None,
-        practice_form: str | None = None,
         type_of_study: str | None = None,
         payment_type: str | None = None,
     ) -> list[Assignment]:
@@ -226,7 +225,6 @@ class AssignmentRepository:
                     assignment = existing
                     assignment.organization_id = organization_id
                     assignment.supervisor_id = supervisor_id
-                    assignment.practice_form = practice_form
                     assignment.type_of_study = type_of_study
                     assignment.payment_type = payment_type
                 else:
@@ -235,7 +233,6 @@ class AssignmentRepository:
                         organization_id=organization_id,
                         practice_id=practice_id,
                         supervisor_id=supervisor_id,
-                        practice_form=practice_form,
                         type_of_study=type_of_study,
                         payment_type=payment_type,
                     )
@@ -345,7 +342,7 @@ class AssignmentRepository:
                         if practice and practice.end_date
                         else ""
                     ),
-                    "practice_form": assignment.practice_form if assignment else "",
+                    "practice_form": student.type_of_study or "",
                     "payment_type": assignment.payment_type if assignment else "",
                     "supervisor": supervisor.full_name if supervisor else "",
                 }

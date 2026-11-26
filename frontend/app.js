@@ -10,7 +10,6 @@ const data = {
 
 const ROUTES = new Set(["overview", "imports", "practice", "assignments", "documents"]);
 const SELECT_ALL_PRACTICES_VALUE = "__select_all_practices__";
-const PRACTICE_FORM_OPTIONS = ["Бюджет", "Контракт"];
 const PAYMENT_TYPE_OPTIONS = ["С оплатой", "Без оплаты"];
 const MAX_IMPORT_SIZE = 5 * 1024 * 1024;
 const IMPORT_CONFIG = {
@@ -129,7 +128,7 @@ function friendlyError(error, context = "general") {
     return "Для выбранных практик недостаточно данных. Проверьте распределение студентов.";
   }
   if (context === "import") {
-    return "Файл не прошёл проверку на сервере. Сверьте данные и повторите.";
+    return error.detail || "Файл не прошёл проверку на сервере. Сверьте данные и повторите.";
   }
   if (context === "practice" && error.status === 404) {
     return "Группа не найдена. Обновите страницу и выберите группу снова.";
@@ -314,7 +313,6 @@ function updatePracticeSelectors() {
   updateDistributionPracticeSelect();
   fillSelect($("distribution-bulk-organization"), "Не менять", organizationOptions());
   fillSelect($("distribution-bulk-supervisor"), "Не менять", supervisorOptions());
-  fillSelect($("distribution-bulk-practice-form"), "Не менять", stringOptions(PRACTICE_FORM_OPTIONS));
   fillSelect($("distribution-bulk-payment-type"), "Не менять", stringOptions(PAYMENT_TYPE_OPTIONS));
   updateDocumentPracticeControl();
 }
@@ -599,10 +597,12 @@ function renderDistributionTable(students, assignmentsByStudent) {
     nameCell.scope = "row";
     nameCell.textContent = student.full_name;
     row.append(nameCell);
+    const formCell = document.createElement("td");
+    formCell.textContent = student.type_of_study || "—";
     row.append(
       createSelectCell("organization_id", "Выберите организацию", organizationOptions(), assignment ? String(assignment.organization_id) : ""),
       createSelectCell("supervisor_id", "Без руководителя", supervisorOptions(), assignment?.supervisor_id ? String(assignment.supervisor_id) : ""),
-      createSelectCell("practice_form", "Выберите форму", stringOptions(PRACTICE_FORM_OPTIONS), assignment?.practice_form || ""),
+      formCell,
       createSelectCell("payment_type", "Выберите оплату", stringOptions(PAYMENT_TYPE_OPTIONS), assignment?.payment_type || ""),
     );
     const statusCell = document.createElement("td");
@@ -728,8 +728,8 @@ function refreshDistributionSafely() {
 }
 
 function applyBulkToAllRows() {
-  const fields = ["organization_id", "supervisor_id", "practice_form", "payment_type"];
-  const bulkValues = Object.fromEntries(fields.map((field) => [field, $(`distribution-bulk-${field === "organization_id" ? "organization" : field === "supervisor_id" ? "supervisor" : field === "practice_form" ? "practice-form" : "payment-type"}`).value]));
+  const fields = ["organization_id", "supervisor_id", "payment_type"];
+  const bulkValues = Object.fromEntries(fields.map((field) => [field, $(`distribution-bulk-${field === "organization_id" ? "organization" : field === "supervisor_id" ? "supervisor" : "payment-type"}`).value]));
   document.querySelectorAll("#distribution-body tr").forEach((row) => {
     fields.forEach((field) => {
       const value = bulkValues[field];
@@ -756,7 +756,7 @@ function distributionRowPayload(row, practiceId) {
   };
   const supervisorId = readValue("supervisor_id");
   if (supervisorId) payload.supervisor_id = Number(supervisorId);
-  ["practice_form", "payment_type"].forEach((field) => {
+  ["payment_type"].forEach((field) => {
     const value = readValue(field);
     if (value) payload[field] = value;
   });
@@ -919,6 +919,40 @@ function importError(message, row = null) {
   return { row, message };
 }
 
+const STUDENT_GROUP_PATTERN = /(?<![\w-])([А-ЯЁA-Z0-9]+-\d{2}-\d{2})(?![\w-])/i;
+const STUDENT_COLUMN_ALIASES = {
+  studentName: [
+    "Фамилия, имя, отчество",
+    "ФИО",
+    "Фамилия Имя Отчество",
+    "ФИО обучающегося",
+    "Обучающийся",
+    "Студент",
+  ],
+  recordBook: [
+    "Номер зачетки",
+    "Номер зачётки",
+    "Номер зачетной книжки",
+    "Номер зачётной книжки",
+    "Зачетная книжка",
+    "№ зачетки",
+  ],
+};
+
+function normalizeHeader(value) {
+  return String(value).trim().toLowerCase().replaceAll("ё", "е").replace(/[^\p{L}\p{N}_]+/gu, " ").trim();
+}
+
+function findColumn(row, aliases) {
+  const normalizedAliases = new Set(aliases.map(normalizeHeader));
+  for (let index = 0; index < row.length; index += 1) {
+    const value = row[index];
+    if (value === null || String(value).trim() === "") continue;
+    if (normalizedAliases.has(normalizeHeader(value))) return index;
+  }
+  return -1;
+}
+
 async function validateStudentsFile(file) {
   if (!window.XLSX) {
     return { count: 0, errors: [importError("Библиотека проверки XLSX не загрузилась. Проверьте соединение и обновите страницу.")] };
@@ -928,17 +962,23 @@ async function validateStudentsFile(file) {
   if (!sheetName) return { count: 0, errors: [importError("В Excel-файле нет листов.")] };
   const rows = window.XLSX.utils.sheet_to_json(workbook.Sheets[sheetName], { header: 1, defval: null, raw: true });
   let group = "";
+  for (let index = 0; index < Math.min(rows.length, 20); index += 1) {
+    for (const value of rows[index]) {
+      if (value === null) continue;
+      const match = String(value).match(STUDENT_GROUP_PATTERN);
+      if (match) {
+        group = match[1];
+        break;
+      }
+    }
+    if (group) break;
+  }
   let headerIndex = -1;
   let nameColumn = -1;
   let recordBookColumn = -1;
   for (let index = 0; index < rows.length; index += 1) {
-    const normalized = rows[index].map((value) => value === null ? "" : String(value).trim());
-    normalized.forEach((value) => {
-      const match = value.match(/Список студентов группы\s+(.+)/i);
-      if (match) group = match[1].trim();
-    });
-    const currentName = normalized.indexOf("Фамилия, имя, отчество");
-    const currentRecordBook = normalized.indexOf("Номер зачетки");
+    const currentName = findColumn(rows[index], STUDENT_COLUMN_ALIASES.studentName);
+    const currentRecordBook = findColumn(rows[index], STUDENT_COLUMN_ALIASES.recordBook);
     if (currentName >= 0 && currentRecordBook >= 0) {
       headerIndex = index;
       nameColumn = currentName;
@@ -948,9 +988,6 @@ async function validateStudentsFile(file) {
   }
   const errors = [];
   if (!group) errors.push(importError("Не удалось определить группу из заголовка Excel."));
-  if (group && !data.groups.some((item) => item.name === group) && !/-(\d{2})-/.test(group)) {
-    errors.push(importError("В названии новой группы должен быть год набора, например «ИВТ-25-01»."));
-  }
   if (headerIndex < 0) errors.push(importError("Не найдены колонки «Фамилия, имя, отчество» и «Номер зачетки»."));
   if (errors.length) return { count: 0, errors };
 

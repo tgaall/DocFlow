@@ -266,6 +266,8 @@ class OrderGenerationTests(unittest.IsolatedAsyncioTestCase):
                 )
                 self.assertEqual(rows[0]["start_date"], "01.06.2026")
                 self.assertEqual(rows[1]["org_display"], "ООО Ромашка, г. Уфа")
+                self.assertEqual(rows[0]["practice_form"], "Бюджет")
+                self.assertEqual(rows[1]["practice_form"], "контракт")
 
                 document_bytes = render_order(rows)
                 output = Path(temp_dir) / "generated-order.docx"

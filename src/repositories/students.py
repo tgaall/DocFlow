@@ -15,50 +15,53 @@ class StudentRepository:
         self.user_id = user_id
 
     async def get_or_create(
-        self, full_name: str, group: str, record_book: int
+        self,
+        full_name: str,
+        group: str,
+        record_book: int,
+        type_of_study: str | None = None,
     ) -> tuple[StudentModel, bool]:
+        group_model = await self._get_or_create_group(group)
+
         stmt = select(StudentModel).where(
             StudentModel.record_book == record_book,
             StudentModel.user_id == self.user_id,
         )
         existing = (await self.session.execute(stmt)).scalar_one_or_none()
         if existing is not None:
-            existing_group = await self.session.get(Group, existing.group_id)
-            if (
-                existing.full_name != full_name
-                or existing_group is None
-                or existing_group.name != group
-            ):
-                raise ValueError(
-                    f"Номер зачётки {record_book} уже связан с другими данными"
-                )
+            existing.full_name = full_name
+            existing.group_id = group_model.id
+            existing.type_of_study = type_of_study
             return existing, False
-
-        group_result = await self.session.execute(
-            select(Group).where(Group.name == group, Group.user_id == self.user_id)
-        )
-        group_model = group_result.scalar_one_or_none()
-        if group_model is None:
-            match = INTAKE_YEAR_PATTERN.search(group)
-            if match is None:
-                raise ValueError(
-                    f"Не удалось определить год набора из названия группы {group!r}"
-                )
-            group_model = Group(
-                name=group, year=2000 + int(match.group(1)), user_id=self.user_id
-            )
-            self.session.add(group_model)
-            await self.session.flush()
 
         student = StudentModel(
             full_name=full_name,
             group_id=group_model.id,
             record_book=record_book,
+            type_of_study=type_of_study,
             user_id=self.user_id,
         )
         self.session.add(student)
         await self.session.flush()
         return student, True
+
+    async def _get_or_create_group(self, name: str) -> Group:
+        result = await self.session.execute(
+            select(Group).where(Group.name == name, Group.user_id == self.user_id)
+        )
+        group_model = result.scalar_one_or_none()
+        if group_model is None:
+            match = INTAKE_YEAR_PATTERN.search(name)
+            if match is None:
+                raise ValueError(
+                    f"Не удалось определить год набора из названия группы {name!r}"
+                )
+            group_model = Group(
+                name=name, year=2000 + int(match.group(1)), user_id=self.user_id
+            )
+            self.session.add(group_model)
+            await self.session.flush()
+        return group_model
 
     async def get_students(self, group_id: int | None = None) -> list[StudentModel]:
         stmt = select(StudentModel)

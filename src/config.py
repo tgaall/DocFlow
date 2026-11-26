@@ -56,7 +56,7 @@ def _web_settings() -> Settings:
         logs_dir=PROJECT_ROOT / "logs",
         templates_dir=PROJECT_ROOT / "templates",
         frontend_dir=PROJECT_ROOT / "frontend",
-        cookie_secure=_env_flag("AUTH_COOKIE_SECURE", True),
+        cookie_secure=_env_flag("AUTH_COOKIE_SECURE", False),
         host=os.getenv("DOCFLOW_HOST", "127.0.0.1"),
         port=int(os.getenv("DOCFLOW_PORT", "8000")),
     )

@@ -19,7 +19,11 @@ class WebPlatformConfigTests(unittest.TestCase):
             self.assertEqual(get_platform(), PLATFORM_WEB)
             settings = get_settings()
             self.assertEqual(settings.platform, PLATFORM_WEB)
-            self.assertTrue(settings.cookie_secure)
+            self.assertFalse(settings.cookie_secure)
+
+    def test_web_cookie_secure_env_override(self) -> None:
+        with patch.dict(os.environ, {"AUTH_COOKIE_SECURE": "true"}, clear=True):
+            self.assertTrue(get_settings().cookie_secure)
 
     def test_web_reads_database_url_from_environment(self) -> None:
         env = {"DATABASE_URL": "postgresql://user:pass@db.example/docflow"}
