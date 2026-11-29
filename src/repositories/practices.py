@@ -54,10 +54,31 @@ class PracticeRepository:
         await self.session.flush()
         return practice
 
-    async def get_practices(self) -> list[PracticeModel]:
-        stmt = select(PracticeModel).where(PracticeModel.user_id == self.user_id)
+    async def get_practices(
+        self, *, is_archived: bool = False
+    ) -> list[PracticeModel]:
+        stmt = select(PracticeModel).where(
+            PracticeModel.user_id == self.user_id,
+            PracticeModel.is_archived == is_archived,
+        )
         result = await self.session.execute(stmt)
         return list(result.scalars().all())
+
+    async def set_archived(
+        self, practice_id: int, is_archived: bool
+    ) -> PracticeModel | None:
+        result = await self.session.execute(
+            select(PracticeModel).where(
+                PracticeModel.id == practice_id,
+                PracticeModel.user_id == self.user_id,
+            )
+        )
+        practice = result.scalar_one_or_none()
+        if practice is None:
+            return None
+        practice.is_archived = is_archived
+        await self.session.flush()
+        return practice
 
 
 class SupervisorRepository:

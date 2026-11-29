@@ -1,6 +1,6 @@
 from datetime import date
 
-from sqlalchemy import Float, ForeignKey, Integer, String, UniqueConstraint
+from sqlalchemy import Boolean, Float, ForeignKey, Integer, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from src.db.base import Base
@@ -66,6 +66,9 @@ class Practice(Base):
     type: Mapped[str] = mapped_column(String(100))
     start_date: Mapped[date]
     end_date: Mapped[date]
+    is_archived: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="false"
+    )
     group_id: Mapped[int] = mapped_column(ForeignKey("groups.id"))
     supervisor_id: Mapped[int] = mapped_column(
         ForeignKey("supervisors.id"), nullable=True

@@ -225,6 +225,19 @@
               </form>
             </section>
           </div>
+
+          <section class="panel practice-list-panel" aria-labelledby="practice-list-title">
+            <div class="panel-heading practice-list-heading">
+              <h2 id="practice-list-title">Список практик</h2>
+              <div class="practice-list-tabs" role="group" aria-label="Практики по статусу">
+                <button id="practice-tab-active" class="button secondary" type="button" aria-pressed="true">Активные</button>
+                <button id="practice-tab-archived" class="button secondary" type="button" aria-pressed="false">Архив</button>
+              </div>
+            </div>
+            <p id="practice-list-message" class="inline-message" role="status" hidden></p>
+            <ul id="practice-list" class="practice-list"></ul>
+            <p id="practice-list-empty" class="field-hint practice-list-empty" hidden></p>
+          </section>
         </section>
 
         <section id="assignments" class="screen wide-screen" data-screen="assignments" aria-labelledby="assignments-title" hidden>

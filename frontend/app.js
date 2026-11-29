@@ -5,6 +5,7 @@ const data = {
   organizations: [],
   supervisors: [],
   practices: [],
+  archivedPractices: [],
   assignmentsByPractice: new Map(),
 };
 
@@ -62,6 +63,7 @@ const documentHistory = [];
 const choiceInstances = new WeakMap();
 let authMode = "login";
 let currentRoute = "overview";
+let showingArchivedPractices = false;
 let distributionRequestId = 0;
 let reviewRequestId = 0;
 let documentSequence = 0;
@@ -286,6 +288,66 @@ function formatDate(value) {
   return day && month && year ? `${day}.${month}.${year}` : value;
 }
 
+function renderPracticeList() {
+  const practices = showingArchivedPractices ? data.archivedPractices : data.practices;
+  const list = $("practice-list");
+  const rows = practices.map((practice) => {
+    const group = data.groups.find((item) => item.id === practice.group_id);
+    const item = document.createElement("li");
+    item.className = "practice-list-item";
+
+    const details = document.createElement("div");
+    details.className = "practice-list-details";
+    const title = document.createElement("strong");
+    title.textContent = `${practice.type} — ${group?.name || "Группа не найдена"}`;
+    const dates = document.createElement("span");
+    dates.textContent = `${formatDate(practice.start_date)} – ${formatDate(practice.end_date)}`;
+    details.append(title, dates);
+
+    const button = document.createElement("button");
+    button.className = showingArchivedPractices
+      ? "button secondary"
+      : "button secondary practice-archive-button";
+    button.type = "button";
+    button.textContent = showingArchivedPractices ? "Восстановить" : "В архив";
+    button.setAttribute("aria-label", `${button.textContent}: ${title.textContent}`);
+    button.addEventListener("click", () =>
+      setPracticeArchived(practice, !showingArchivedPractices),
+    );
+    item.append(details, button);
+    return item;
+  });
+  list.replaceChildren(...rows);
+  const empty = $("practice-list-empty");
+  empty.hidden = rows.length > 0;
+  empty.textContent = showingArchivedPractices
+    ? "В архиве пока нет практик."
+    : "Практик пока нет. Создайте практику с помощью формы выше.";
+  $("practice-tab-active").setAttribute("aria-pressed", String(!showingArchivedPractices));
+  $("practice-tab-archived").setAttribute("aria-pressed", String(showingArchivedPractices));
+}
+
+async function setPracticeArchived(practice, isArchived) {
+  const action = isArchived ? "переместить в архив" : "восстановить из архива";
+  const label = `${practice.type} (${formatDate(practice.start_date)} – ${formatDate(practice.end_date)})`;
+  if (
+    !window.confirm(
+      `Вы уверены, что хотите ${action} практику «${label}»? Назначения и отчёты сохранятся.`,
+    )
+  ) return;
+  try {
+    await api(`/practices/${practice.id}/archive`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ is_archived: isArchived }),
+    });
+    showToast(isArchived ? "Практика перемещена в архив." : "Практика восстановлена.");
+    await refreshData({ showLoading: false });
+  } catch (error) {
+    if (error.status !== 401) showToast(friendlyError(error), true);
+  }
+}
+
 function currentAcademicContext() {
   const now = new Date();
   const month = now.getMonth() + 1;
@@ -452,19 +514,29 @@ async function refreshData({ showLoading = true } = {}) {
     $("overview-error").hidden = true;
   }
   try {
-    const [groups, organizations, supervisors, practices, students] = await Promise.all([
-      api("/groups"),
-      api("/organizations"),
-      api("/supervisors"),
-      api("/practices"),
-      api("/students"),
-    ]);
+    const [groups, organizations, supervisors, practices, archivedPractices, students] =
+      await Promise.all([
+        api("/groups"),
+        api("/organizations"),
+        api("/supervisors"),
+        api("/practices"),
+        api("/practices?archived=true"),
+        api("/students"),
+      ]);
     const assignmentEntries = await Promise.all(
       practices.map(async (practice) => [practice.id, await api(`/assignments/practice/${encodeURIComponent(practice.id)}`)]),
     );
-    Object.assign(data, { groups, organizations, supervisors, practices, students });
+    Object.assign(data, {
+      groups,
+      organizations,
+      supervisors,
+      practices,
+      archivedPractices,
+      students,
+    });
     data.assignmentsByPractice = new Map(assignmentEntries);
     updatePracticeSelectors();
+    renderPracticeList();
     renderOverview();
     $("overview-loading").hidden = true;
     $("overview-error").hidden = true;
@@ -1833,6 +1905,14 @@ function bindEvents() {
   });
   $("supervisor-retry").addEventListener("click", () => $("supervisor-form").requestSubmit());
   $("practice-retry").addEventListener("click", () => $("practice-form").requestSubmit());
+  $("practice-tab-active").addEventListener("click", () => {
+    showingArchivedPractices = false;
+    renderPracticeList();
+  });
+  $("practice-tab-archived").addEventListener("click", () => {
+    showingArchivedPractices = true;
+    renderPracticeList();
+  });
 
   $("distribution-group").addEventListener("change", () => {
     updateDistributionPracticeSelect(false);

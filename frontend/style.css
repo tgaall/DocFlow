@@ -1145,6 +1145,73 @@ progress:indeterminate {
   align-items: start;
 }
 
+.practice-list-panel {
+  margin-top: 20px;
+}
+
+.practice-list-heading {
+  flex-wrap: wrap;
+  gap: 14px;
+}
+
+.practice-list-tabs {
+  display: flex;
+  gap: 8px;
+}
+
+.practice-list-tabs .button {
+  min-height: 36px;
+  padding: 6px 14px;
+}
+
+.practice-list-tabs .button[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--surface);
+}
+
+.practice-list {
+  display: grid;
+  gap: 10px;
+  margin: 16px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.practice-list-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface-alt);
+}
+
+.practice-list-details {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.practice-list-details strong {
+  overflow-wrap: anywhere;
+}
+
+.practice-list-details span,
+.practice-list-empty {
+  color: var(--muted);
+}
+
+.practice-list-empty {
+  margin: 16px 0 0;
+}
+
+.practice-archive-button {
+  border-color: var(--red);
+  color: var(--red);
+}
+
 /* Templates */
 .template-grid {
   display: grid;

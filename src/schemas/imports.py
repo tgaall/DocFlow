@@ -78,6 +78,11 @@ class PracticeListRead(BaseModel):
     end_date: date
     group_id: int
     supervisor_id: int | None = None
+    is_archived: bool = False
+
+
+class PracticeArchiveUpdate(BaseModel):
+    is_archived: bool
 
 
 # Organizations

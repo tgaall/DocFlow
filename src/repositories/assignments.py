@@ -63,6 +63,7 @@ class AssignmentRepository:
             .where(
                 Assignment.id == assignment_id,
                 Practice.user_id == self.user_id,
+                Practice.is_archived.is_(False),
             )
         )
         return result.scalar_one_or_none()
@@ -70,7 +71,9 @@ class AssignmentRepository:
     async def get_owned_practice(self, practice_id: int) -> Practice | None:
         result = await self.session.execute(
             select(Practice).where(
-                Practice.id == practice_id, Practice.user_id == self.user_id
+                Practice.id == practice_id,
+                Practice.user_id == self.user_id,
+                Practice.is_archived.is_(False),
             )
         )
         return result.scalar_one_or_none()
@@ -118,6 +121,7 @@ class AssignmentRepository:
                 Assignment.student_id == student_id,
                 Assignment.practice_id == practice_id,
                 Practice.user_id == self.user_id,
+                Practice.is_archived.is_(False),
             )
         )
         result = await self.session.execute(statement)
@@ -130,6 +134,7 @@ class AssignmentRepository:
             .where(
                 Assignment.practice_id == practice_id,
                 Practice.user_id == self.user_id,
+                Practice.is_archived.is_(False),
             )
         )
         result = await self.session.execute(statement)
@@ -143,7 +148,7 @@ class AssignmentRepository:
             .join(Practice, Practice.id == Assignment.practice_id)
             .join(Group, Group.id == Student.group_id)
             .where(Practice.id == practice_id)
-            .where(Practice.user_id == self.user_id)
+            .where(Practice.user_id == self.user_id, Practice.is_archived.is_(False))
             .where(
                 Student.user_id == self.user_id,
                 Organization.user_id == self.user_id,
@@ -264,7 +269,8 @@ class AssignmentRepository:
                 & (
                     Assignment.practice_id.in_(
                         select(owned_practice.id).where(
-                            owned_practice.user_id == self.user_id
+                            owned_practice.user_id == self.user_id,
+                            owned_practice.is_archived.is_(False),
                         )
                     )
                 ),
@@ -277,7 +283,8 @@ class AssignmentRepository:
             .outerjoin(
                 Practice,
                 (Practice.id == Assignment.practice_id)
-                & (Practice.user_id == self.user_id),
+                & (Practice.user_id == self.user_id)
+                & (Practice.is_archived.is_(False)),
             )
             .outerjoin(
                 Supervisor,

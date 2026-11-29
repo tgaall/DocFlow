@@ -78,6 +78,7 @@ class ReportRepository:
             .order_by(Group.name)
             .where(
                 Practice.user_id == self.user_id,
+                Practice.is_archived.is_(False),
                 Group.user_id == self.user_id,
                 Student.user_id == self.user_id,
             )
@@ -139,6 +140,7 @@ class ReportRepository:
             )
             .where(
                 Practice.user_id == self.user_id,
+                Practice.is_archived.is_(False),
                 Organization.user_id == self.user_id,
                 Student.user_id == self.user_id,
             )
@@ -183,6 +185,7 @@ class ReportRepository:
             .distinct()
             .where(
                 Practice.user_id == self.user_id,
+                Practice.is_archived.is_(False),
                 Supervisor.user_id == self.user_id,
             )
         )

@@ -6,6 +6,7 @@ from src.auth.sessionbased import get_current_user
 from src.models.auth import User
 from src.repositories.practices import PracticeRepository, SupervisorRepository
 from src.schemas.imports import (
+    PracticeArchiveUpdate,
     PracticeCreate,
     PracticeListRead,
     PracticeRead,
@@ -23,10 +24,33 @@ practice_list_router = APIRouter(prefix="/practices", tags=["Practices"])
 async def get_practices(
     session: AsyncSession = Depends(get_async_session),
     user: User = Depends(get_current_user),
+    archived: bool = False,
 ) -> list[PracticeListRead]:
     return await PracticeRepository(
         session, user_id=user.user_id
-    ).get_practices()
+    ).get_practices(is_archived=archived)
+
+
+@practice_list_router.patch(
+    "/{practice_id}/archive",
+    response_model=PracticeListRead,
+    summary="Архивировать или восстановить практику",
+)
+async def set_practice_archived(
+    practice_id: int,
+    update: PracticeArchiveUpdate,
+    session: AsyncSession = Depends(get_async_session),
+    user: User = Depends(get_current_user),
+) -> PracticeListRead:
+    repository = PracticeRepository(session, user_id=user.user_id)
+    practice = await repository.set_archived(practice_id, update.is_archived)
+    if practice is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Практика не найдена",
+        )
+    await session.commit()
+    return practice
 
 
 @router.post(

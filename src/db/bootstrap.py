@@ -9,7 +9,7 @@ from src.models import auth, domain, templates  # noqa: F401  (register tables b
 
 
 async def migrate_legacy_schema(connection: AsyncConnection) -> None:
-    """Rename the old misspelled organization column without losing its data."""
+    """Apply small backward-compatible schema updates to existing databases."""
     if connection.dialect.name == "sqlite":
         def get_organization_columns(sync_connection) -> set[str]:
             inspector = inspect(sync_connection)
@@ -36,6 +36,19 @@ async def migrate_legacy_schema(connection: AsyncConnection) -> None:
     if assignment_columns and "payment_type" not in assignment_columns:
         await connection.exec_driver_sql(
             'ALTER TABLE "assignments" ADD COLUMN "payment_type" VARCHAR(50)'
+        )
+
+    def get_practice_columns(sync_connection) -> set[str]:
+        inspector = inspect(sync_connection)
+        if not inspector.has_table("practices"):
+            return set()
+        return {column["name"] for column in inspector.get_columns("practices")}
+
+    practice_columns = await connection.run_sync(get_practice_columns)
+    if practice_columns and "is_archived" not in practice_columns:
+        await connection.exec_driver_sql(
+            'ALTER TABLE "practices" '
+            'ADD COLUMN "is_archived" BOOLEAN NOT NULL DEFAULT FALSE'
         )
 
 
