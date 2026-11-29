@@ -7,12 +7,62 @@ from docx.oxml.ns import qn
 
 from src.config import get_settings
 
+DOC_TYPE_TEMPLATES = {
+    "direction": "Direction_template.docx",
+    "order": "Order_template.docx",
+    "report": "Report_template.docx",
+}
+
+ALLOWED_TEMPLATE_VARIABLES = {
+    "direction": {
+        "course",
+        "student_full_name",
+        "group_name",
+        "practice_type",
+        "organization_name",
+        "organization_address",
+        "start_date",
+        "end_date",
+        "practice_start_date",
+        "practice_end_date",
+        "student_course",
+        "loop",
+    },
+    "order": {"rows", "loop"},
+    "report": {"groups", "companies", "supervissors", "loop"},
+}
+
+
 def _template(name: str):
     return get_settings().templates_dir / name
 
 
-def render_direction(context: dict) -> bytes:
-    doc = DocxTemplate(str(_template("Direction_template.docx")))
+def _open_template(name: str, template_bytes: bytes | None = None) -> DocxTemplate:
+    if template_bytes is not None:
+        return DocxTemplate(BytesIO(template_bytes))
+    return DocxTemplate(str(_template(name)))
+
+
+def default_template_bytes(doc_type: str) -> bytes:
+    return _template(DOC_TYPE_TEMPLATES[doc_type]).read_bytes()
+
+
+def validate_template(content: bytes, doc_type: str) -> None:
+    """Проверить, что загруженный шаблон — валидный DOCX без чужих плейсхолдеров."""
+    try:
+        doc = DocxTemplate(BytesIO(content))
+        variables = doc.get_undeclared_template_variables()
+    except Exception as exc:
+        raise ValueError("Файл не является корректным шаблоном DOCX") from exc
+    unknown = variables - ALLOWED_TEMPLATE_VARIABLES[doc_type]
+    if unknown:
+        raise ValueError(
+            "Неизвестные плейсхолдеры: " + ", ".join(sorted(unknown))
+        )
+
+
+def render_direction(context: dict, template_bytes: bytes | None = None) -> bytes:
+    doc = _open_template(DOC_TYPE_TEMPLATES["direction"], template_bytes)
     doc.render(context)
 
     buffer = BytesIO()
@@ -20,15 +70,17 @@ def render_direction(context: dict) -> bytes:
     return buffer.getvalue()
 
 
-def render_directions(contexts: list[dict]) -> bytes:
+def render_directions(
+    contexts: list[dict], template_bytes: bytes | None = None
+) -> bytes:
     """Render each direction into one DOCX, separated by page breaks."""
     if not contexts:
         raise ValueError("At least one direction is required")
 
-    document = Document(BytesIO(render_direction(contexts[0])))
+    document = Document(BytesIO(render_direction(contexts[0], template_bytes)))
     for context in contexts[1:]:
         document.add_page_break()
-        rendered_document = Document(BytesIO(render_direction(context)))
+        rendered_document = Document(BytesIO(render_direction(context, template_bytes)))
         for element in rendered_document._element.body:
             if element.tag != qn("w:sectPr"):
                 document._element.body.insert(
@@ -41,8 +93,10 @@ def render_directions(contexts: list[dict]) -> bytes:
     return buffer.getvalue()
 
 
-def render_order(rows: list[dict[str, str]]) -> bytes:
-    doc = DocxTemplate(str(_template("Order_template.docx")))
+def render_order(
+    rows: list[dict[str, str]], template_bytes: bytes | None = None
+) -> bytes:
+    doc = _open_template(DOC_TYPE_TEMPLATES["order"], template_bytes)
     doc.render({"rows": rows})
 
     buffer = BytesIO()
@@ -54,6 +108,7 @@ def render_report(
     groups_data: list[dict],
     companies_data: list[dict] | None = None,
     supervissors: str = "",
+    template_bytes: bytes | None = None,
 ) -> bytes:
     """
     Сгенерировать отчет по шаблону Report_template.docx
@@ -73,7 +128,7 @@ def render_report(
         companies_data: организации, руководители от базы практики и число студентов
         supervissors: руководители практики от кафедры (название ключа в DOCX)
     """
-    doc = DocxTemplate(str(_template("Report_template.docx")))
+    doc = _open_template(DOC_TYPE_TEMPLATES["report"], template_bytes)
     doc.render(
         {
             "groups": groups_data,

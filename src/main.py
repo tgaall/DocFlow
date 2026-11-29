@@ -19,6 +19,7 @@ from src.routers.practices import practice_list_router
 from src.routers.practices import router as practices_router
 from src.routers.students import router as students_router
 from src.routers.supervisors import router as supervisors_router
+from src.routers.templates import router as templates_router
 
 _LOCAL_HOSTNAMES = {"127.0.0.1", "localhost", "::1"}
 _MUTATING_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
@@ -63,6 +64,7 @@ app.include_router(organizations_router)
 app.include_router(supervisors_router)
 app.include_router(documents_router)
 app.include_router(order_router)
+app.include_router(templates_router)
 app.include_router(assignments_router)
 
 

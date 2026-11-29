@@ -13,12 +13,12 @@
     />
     <link rel="stylesheet" href="./vendor/choices.min.css" />
     <link rel="stylesheet" href="./vendor/flatpickr.min.css" />
-    <link rel="stylesheet" href="./style.css?v=6" />
+    <link rel="stylesheet" href="./style.css?v=11" />
     <script src="./vendor/xlsx.full.min.js" defer></script>
     <script src="./vendor/choices.min.js" defer></script>
     <script src="./vendor/flatpickr.min.js" defer></script>
     <script src="./vendor/flatpickr.ru.js" defer></script>
-    <script src="./app.js?v=16" defer></script>
+    <script src="./app.js?v=18" defer></script>
   </head>
   <body>
     <svg class="svg-sprite" aria-hidden="true">
@@ -84,6 +84,7 @@
           <a href="#practice" data-route="practice">Практики</a>
           <a href="#assignments" data-route="assignments">Распределение</a>
           <a href="#documents" data-route="documents">Документы</a>
+          <a href="#templates" data-route="templates">Шаблоны</a>
         </nav>
         <div class="sidebar-footer">
           <span id="sidebar-username" class="sidebar-username"></span>
@@ -313,6 +314,74 @@
             <div id="document-history-empty" class="empty-state compact"><p>Сформированные документы появятся здесь.</p></div>
             <ul id="document-history" class="document-history"></ul>
           </section>
+        </section>
+
+        <section id="templates" class="screen" data-screen="templates" aria-labelledby="templates-title" hidden>
+          <header class="screen-header">
+            <p class="eyebrow">Настройка документов</p>
+            <h1 id="templates-title">Шаблоны</h1>
+            <p class="screen-description">Скачайте шаблон, измените в Word нужные данные (текст в фигурных скобках не трогайте) и загрузите обратно. Для каждого документа можно выбрать: генерировать по своему шаблону или по стандартному.</p>
+          </header>
+
+          <div class="template-grid">
+            <section class="panel template-card" data-template-type="direction" aria-labelledby="template-direction-title">
+              <div class="template-details">
+                <h2 id="template-direction-title">Направления</h2>
+                <p class="field-hint template-info">Используется стандартный шаблон.</p>
+                <button class="button tertiary muted template-reset" type="button" hidden>Сбросить к стандартному</button>
+              </div>
+              <span class="status-badge neutral template-status">Стандартный шаблон</span>
+              <button class="button secondary template-download" type="button">Скачать для редактирования</button>
+              <label class="template-upload-button">
+                <svg class="icon" aria-hidden="true"><use href="#icon-upload"></use></svg>
+                <span>Загрузить свой</span>
+                <input class="template-upload" type="file" accept=".docx" hidden />
+              </label>
+              <label class="template-toggle">
+                <input class="template-enabled" type="checkbox" disabled />
+                <span>Использовать мой шаблон</span>
+              </label>
+            </section>
+
+            <section class="panel template-card" data-template-type="order" aria-labelledby="template-order-title">
+              <div class="template-details">
+                <h2 id="template-order-title">Приказ</h2>
+                <p class="field-hint template-info">Используется стандартный шаблон.</p>
+                <button class="button tertiary muted template-reset" type="button" hidden>Сбросить к стандартному</button>
+              </div>
+              <span class="status-badge neutral template-status">Стандартный шаблон</span>
+              <button class="button secondary template-download" type="button">Скачать для редактирования</button>
+              <label class="template-upload-button">
+                <svg class="icon" aria-hidden="true"><use href="#icon-upload"></use></svg>
+                <span>Загрузить свой</span>
+                <input class="template-upload" type="file" accept=".docx" hidden />
+              </label>
+              <label class="template-toggle">
+                <input class="template-enabled" type="checkbox" disabled />
+                <span>Использовать мой шаблон</span>
+              </label>
+            </section>
+
+            <section class="panel template-card" data-template-type="report" aria-labelledby="template-report-title">
+              <div class="template-details">
+                <h2 id="template-report-title">Отчёт</h2>
+                <p class="field-hint template-info">Используется стандартный шаблон.</p>
+                <button class="button tertiary muted template-reset" type="button" hidden>Сбросить к стандартному</button>
+              </div>
+              <span class="status-badge neutral template-status">Стандартный шаблон</span>
+              <button class="button secondary template-download" type="button">Скачать для редактирования</button>
+              <label class="template-upload-button">
+                <svg class="icon" aria-hidden="true"><use href="#icon-upload"></use></svg>
+                <span>Загрузить свой</span>
+                <input class="template-upload" type="file" accept=".docx" hidden />
+              </label>
+              <label class="template-toggle">
+                <input class="template-enabled" type="checkbox" disabled />
+                <span>Использовать мой шаблон</span>
+              </label>
+            </section>
+          </div>
+          <p id="templates-message" class="inline-message" role="status" hidden></p>
         </section>
       </main>
     </div>

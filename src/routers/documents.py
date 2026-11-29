@@ -9,6 +9,7 @@ from src.auth.sessionbased import get_current_user
 from src.models.auth import User
 from src.repositories.assignments import AssignmentRepository
 from src.repositories.reports import ReportRepository
+from src.repositories.templates import TemplateRepository
 from src.schemas.documents import DirectionContext
 from src.services.documents import (
     render_direction,
@@ -58,8 +59,12 @@ async def download_directions(
             detail="Нет назначенных студентов по практике",
         )
 
+    template_bytes = await TemplateRepository(
+        session, user_id=user.user_id
+    ).get_enabled_content("direction")
+
     return Response(
-        content=render_directions(directions),
+        content=render_directions(directions, template_bytes=template_bytes),
         media_type=DOCX_MEDIA_TYPE,
         headers={"Content-Disposition": 'attachment; filename="directions.docx"'},
     )
@@ -98,8 +103,12 @@ async def download_order(
             detail="Нет импортированных студентов",
         )
 
+    template_bytes = await TemplateRepository(
+        session, user_id=user.user_id
+    ).get_enabled_content("order")
+
     return Response(
-        content=render_order(rows),
+        content=render_order(rows, template_bytes=template_bytes),
         media_type=DOCX_MEDIA_TYPE,
         headers={"Content-Disposition": 'attachment; filename="order.docx"'},
     )
@@ -140,8 +149,14 @@ async def download_report(
         practice_ids=practice_ids
     )
 
+    template_bytes = await TemplateRepository(
+        session, user_id=user.user_id
+    ).get_enabled_content("report")
+
     return Response(
-        content=render_report(groups_data, companies_data, supervissors),
+        content=render_report(
+            groups_data, companies_data, supervissors, template_bytes=template_bytes
+        ),
         media_type=DOCX_MEDIA_TYPE,
         headers={"Content-Disposition": 'attachment; filename="report.docx"'},
     )

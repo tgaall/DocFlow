@@ -8,7 +8,7 @@ const data = {
   assignmentsByPractice: new Map(),
 };
 
-const ROUTES = new Set(["overview", "imports", "practice", "assignments", "documents"]);
+const ROUTES = new Set(["overview", "imports", "practice", "assignments", "documents", "templates"]);
 const SELECT_ALL_PRACTICES_VALUE = "__select_all_practices__";
 const PAYMENT_TYPE_OPTIONS = ["С оплатой", "Без оплаты"];
 const MAX_IMPORT_SIZE = 5 * 1024 * 1024;
@@ -33,6 +33,11 @@ const DOCUMENT_CONFIG = {
   directions: { endpoint: "/documents/directions", label: "Направления", filename: "directions.docx" },
   order: { endpoint: "/documents/order", label: "Приказ", filename: "order.docx" },
   report: { endpoint: "/documents/report", label: "Отчёт", filename: "report.docx" },
+};
+const TEMPLATE_CONFIG = {
+  direction: { label: "Направления", filename: "Direction_template.docx" },
+  order: { label: "Приказ", filename: "Order_template.docx" },
+  report: { label: "Отчёт", filename: "Report_template.docx" },
 };
 
 const importState = {
@@ -349,6 +354,11 @@ function renderRoute() {
   });
   if (currentRoute === "assignments" && !$("app-shell").hidden) {
     refreshDistributionSafely();
+  }
+  if (currentRoute === "templates" && !$("app-shell").hidden) {
+    loadTemplateStatuses().catch(() => {
+      showInline("templates-message", "Не удалось загрузить статусы шаблонов.", true);
+    });
   }
   window.scrollTo({ top: 0, behavior: "auto" });
 }
@@ -1480,6 +1490,113 @@ function submitDocument(event) {
   generateDocument(entry);
 }
 
+function templateCard(docType) {
+  return document.querySelector(`.template-card[data-template-type="${docType}"]`);
+}
+
+function renderTemplateStatuses(statuses) {
+  statuses.forEach((status) => {
+    const card = templateCard(status.doc_type);
+    if (!card) return;
+    const enabled = card.querySelector(".template-enabled");
+    const reset = card.querySelector(".template-reset");
+    const info = card.querySelector(".template-info");
+    const statusLabel = card.querySelector(".template-status");
+    enabled.disabled = !status.has_custom;
+    enabled.checked = status.has_custom && status.enabled;
+    reset.hidden = !status.has_custom;
+    statusLabel.classList.toggle("success", status.has_custom && status.enabled);
+    statusLabel.classList.toggle("neutral", !(status.has_custom && status.enabled));
+    if (status.has_custom) {
+      const updated = status.updated_at ? formatDate(status.updated_at.slice(0, 10)) : "";
+      info.textContent = `Загружен файл: ${status.filename}${updated ? ` · ${updated}` : ""}`;
+      statusLabel.textContent = status.enabled ? "Свой шаблон" : "Стандартный шаблон";
+    } else {
+      info.textContent = "Используется стандартный шаблон.";
+      statusLabel.textContent = "Стандартный шаблон";
+    }
+  });
+}
+
+async function loadTemplateStatuses() {
+  const statuses = await api("/documents/templates");
+  renderTemplateStatuses(statuses);
+}
+
+async function downloadTemplate(docType) {
+  try {
+    const response = await fetch(`/documents/templates/${docType}/download`, { credentials: "same-origin" });
+    if (!response.ok) throw await responseError(response);
+    const blob = await response.blob();
+    const url = URL.createObjectURL(blob);
+    triggerDownload(url, documentFilename(response.headers.get("content-disposition"), TEMPLATE_CONFIG[docType].filename));
+    URL.revokeObjectURL(url);
+  } catch (error) {
+    showToast(friendlyError(error, "documents"), true);
+  }
+}
+
+async function uploadTemplate(docType, file) {
+  if (!file) return;
+  if (!file.name.toLowerCase().endsWith(".docx")) {
+    showInline("templates-message", "Ожидается .docx файл.", true);
+    return;
+  }
+  const formData = new FormData();
+  formData.append("file", file);
+  try {
+    await api(`/documents/templates/${docType}`, { method: "PUT", body: formData });
+    showInline("templates-message");
+    showToast(`Шаблон «${TEMPLATE_CONFIG[docType].label}» загружен и включён.`);
+    await loadTemplateStatuses();
+  } catch (error) {
+    const text = error.detail ? `Шаблон не принят: ${error.detail}` : friendlyError(error, "general");
+    showInline("templates-message", text, true);
+  }
+}
+
+async function toggleTemplate(docType, enabled) {
+  try {
+    await api(`/documents/templates/${docType}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ enabled }),
+    });
+    showToast(enabled ? "Генерация по вашему шаблону." : "Генерация по стандартному шаблону.");
+    await loadTemplateStatuses();
+  } catch (error) {
+    showToast(friendlyError(error, "general"), true);
+    await loadTemplateStatuses().catch(() => {});
+  }
+}
+
+async function resetTemplate(docType) {
+  if (!window.confirm(`Удалить свой шаблон «${TEMPLATE_CONFIG[docType].label}» и вернуться к стандартному?`)) return;
+  try {
+    await api(`/documents/templates/${docType}`, { method: "DELETE" });
+    showToast("Шаблон сброшен к стандартному.");
+    await loadTemplateStatuses();
+  } catch (error) {
+    showToast(friendlyError(error, "general"), true);
+  }
+}
+
+function bindTemplateCards() {
+  document.querySelectorAll(".template-card").forEach((card) => {
+    const docType = card.dataset.templateType;
+    card.querySelector(".template-download").addEventListener("click", () => downloadTemplate(docType));
+    const fileInput = card.querySelector(".template-upload");
+    fileInput.addEventListener("change", () => {
+      uploadTemplate(docType, fileInput.files[0]);
+      fileInput.value = "";
+    });
+    card.querySelector(".template-enabled").addEventListener("change", (event) => {
+      toggleTemplate(docType, event.target.checked);
+    });
+    card.querySelector(".template-reset").addEventListener("click", () => resetTemplate(docType));
+  });
+}
+
 function bindDropzone() {
   const dropzone = $("import-dropzone");
   ["dragenter", "dragover"].forEach((eventName) => {
@@ -1580,6 +1697,8 @@ function bindEvents() {
   });
   $("document-practices").addEventListener("change", handleDocumentMultiSelect);
   $("document-form").addEventListener("submit", submitDocument);
+
+  bindTemplateCards();
 }
 
 document.addEventListener("DOMContentLoaded", () => {

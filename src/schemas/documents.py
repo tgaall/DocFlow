@@ -1,3 +1,5 @@
+from datetime import datetime
+
 from pydantic import BaseModel
 
 
@@ -10,3 +12,15 @@ class DirectionContext(BaseModel):
     practice_end_date: str
     organization_name: str
     organization_address: str | None = None
+
+
+class TemplateStatus(BaseModel):
+    doc_type: str
+    has_custom: bool
+    enabled: bool
+    filename: str | None = None
+    updated_at: datetime | None = None
+
+
+class TemplateToggle(BaseModel):
+    enabled: bool
