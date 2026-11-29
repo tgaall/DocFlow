@@ -1326,9 +1326,9 @@ progress:indeterminate {
   table-layout: auto;
 }
 
-#distribution-table,
+#distribution-table th,
+#distribution-table td,
 #review-table th,
-#distribution-table,
 #review-table td {
   padding: 10px 12px;
   border-bottom: 1px solid var(--line);
@@ -1336,7 +1336,7 @@ progress:indeterminate {
   vertical-align: middle;
 }
 
-#distribution-table,
+#distribution-table thead th,
 #review-table thead th {
   background: var(--surface-alt);
   color: var(--muted);
@@ -1347,45 +1347,45 @@ progress:indeterminate {
   white-space: nowrap;
 }
 
-#distribution-table,
+#distribution-table tbody th,
 #review-table tbody th {
   min-width: 170px;
   font-size: 12px;
   font-weight: 700;
 }
 
-#distribution-table,
+#distribution-table tbody tr:last-child > *,
 #review-table tbody tr:last-child > * {
   border-bottom: 0;
 }
 
-#distribution-table,
+#distribution-table select,
 #review-table select {
   min-width: 130px;
   min-height: 38px;
   font-size: 12px;
 }
 
-#distribution-table,
+#distribution-table .choices,
 #review-table .choices {
   min-width: 130px;
   margin-bottom: 0;
   font-size: 12px;
 }
 
-#distribution-table,
+#distribution-table .choices__inner,
 #review-table .choices__inner {
   min-height: 38px;
   padding: 3px 8px;
   font-size: 12px;
 }
 
-#distribution-table,
+#distribution-table .choices__list--single,
 #review-table .choices__list--single {
   padding: 5px 20px 5px 2px;
 }
 
-#distribution-table,
+#distribution-table .status-badge,
 #review-table .status-badge {
   white-space: nowrap;
 }
