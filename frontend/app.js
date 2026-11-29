@@ -875,15 +875,21 @@ async function submitDistribution(event) {
   setButtonBusy(button, true, "Сохранение…");
   showDistributionMessage();
   try {
-    const results = await Promise.allSettled(
-      payloads.map((payload) => api("/assignments/", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      })),
-    );
-    const savedCount = results.filter((result) => result.status === "fulfilled").length;
-    const failedCount = results.length - savedCount;
+    let savedCount = 0;
+    let failedCount = 0;
+    for (const payload of payloads) {
+      try {
+        await api("/assignments/", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        savedCount += 1;
+      } catch (error) {
+        if (error.status === 401) throw error;
+        failedCount += 1;
+      }
+    }
     const skippedCount = rows.length - payloads.length;
     if (!failedCount) {
       const skippedNote = skippedCount ? ` Без организации: ${skippedCount}.` : "";

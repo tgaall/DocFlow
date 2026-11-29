@@ -50,7 +50,6 @@ async def create_assignment(
             assignment = await repo.create_assignment(assignment_data)
 
         await session.commit()
-        await session.refresh(assignment)
     except ValueError as exc:
         await session.rollback()
         raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -105,7 +104,6 @@ async def update_assignment(
     try:
         assignment = await repo.update_assignment(assignment_id, update_data)
         await session.commit()
-        await session.refresh(assignment)
         return assignment
     except ValueError as e:
         await session.rollback()
