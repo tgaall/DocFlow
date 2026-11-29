@@ -1,3 +1,4 @@
+import difflib
 import io
 import re
 from pathlib import Path
@@ -45,34 +46,164 @@ COLUMN_ALIASES = {
     ],
 }
 
+TYPE_OF_STUDY_CANONICAL = (
+    (("бюджет",), "бюджет"),
+    (("платн", "коммерч"), "платное"),
+    (("договор",), "договор"),
+)
+
 
 def normalize_header(value):
     value = str(value).strip().lower().replace("ё", "е")
     return re.sub(r"[^\w]+", " ", value).strip()
 
 
-def find_column(row, aliases):
-    normalized_aliases = {normalize_header(alias) for alias in aliases}
-
-    for index, value in enumerate(row):
-        if pd.notna(value):
-            if normalize_header(value) in normalized_aliases:
-                return index
-
-    return None
+def _has_token_prefix(tokens, prefixes):
+    return any(token.startswith(prefix) for token in tokens for prefix in prefixes)
 
 
-def _read_excel(file_bytes: bytes) -> list[tuple[int, str, str, int, str | None]]:
+def _student_name_rule(tokens):
+    return (
+        "фио" in tokens
+        or _has_token_prefix(tokens, ("фамил", "студент", "обучающ", "учащ"))
+        or {"имя", "отчество"} <= tokens
+    )
+
+
+def _record_book_rule(tokens):
+    return _has_token_prefix(tokens, ("зачетк", "зачетн", "книжк")) or {
+        "зачет",
+        "номер",
+    } <= tokens
+
+
+def _type_of_study_rule(tokens):
+    return _has_token_prefix(
+        tokens,
+        ("направлен", "основ", "форма", "бюджет", "платн", "договор", "коммерч"),
+    )
+
+
+COLUMN_RULES = {
+    "student_name": _student_name_rule,
+    "record_book": _record_book_rule,
+    "type_of_study": _type_of_study_rule,
+}
+
+
+def _score_header_cell(value, field):
+    """Точное совпадение с алиасом даёт 100, совпадение по ключевым словам — 10."""
+    normalized = normalize_header(value)
+
+    if not normalized:
+        return 0
+
+    if any(
+        normalized == normalize_header(alias) for alias in COLUMN_ALIASES[field]
+    ):
+        return 100
+
+    if COLUMN_RULES[field](set(normalized.split())):
+        return 10
+
+    return 0
+
+
+def _find_best_column(row_values, field):
+    best_index = None
+    best_score = 0
+
+    for index, value in enumerate(row_values):
+        if pd.isna(value):
+            continue
+
+        score = _score_header_cell(str(value), field)
+
+        if score > best_score:
+            best_index = index
+            best_score = score
+
+    return best_index
+
+
+def _parse_record_book(value):
+    if isinstance(value, bool) or pd.isna(value):
+        return None
+
+    if isinstance(value, int):
+        return value if value > 0 else None
+
+    if isinstance(value, float):
+        return int(value) if value.is_integer() and value > 0 else None
+
+    text = str(value).strip()
+
+    if not text:
+        return None
+
+    compact = re.sub(r"\s+", "", text)
+    plain = re.fullmatch(r"(\d+)(?:\.0+)?", compact)
+    digits = plain.group(1) if plain else re.sub(r"\D", "", compact)
+
+    if not digits:
+        return None
+
+    number = int(digits)
+
+    return number if number > 0 else None
+
+
+def _normalize_type_of_study(value):
+    text = str(value).strip()
+
+    if not text:
+        return None
+
+    tokens = set(normalize_header(text).split())
+
+    for prefixes, canonical in TYPE_OF_STUDY_CANONICAL:
+        if _has_token_prefix(tokens, prefixes):
+            return canonical
+
+    return text
+
+
+def _parse_excel(
+    file_bytes: bytes,
+) -> tuple[list[tuple[int, str, str, int, str | None]], list[str]]:
     df = pd.read_excel(io.BytesIO(file_bytes), header=None, engine="openpyxl")
+    warnings: list[str] = []
 
-    group = ""
     header_row = None
     name_column = None
     record_book_column = None
 
-    # Ищем код группы независимо от текста заголовка
-    for row in df.head(20).itertuples(index=False):
-        for value in row:
+    # Ищем строку заголовков по мягкому совпадению с ключевыми словами
+    for row_index in range(len(df)):
+        values = df.iloc[row_index].tolist()
+
+        current_name = _find_best_column(values, "student_name")
+        current_record_book = _find_best_column(values, "record_book")
+
+        if current_name is not None and current_record_book is not None:
+            header_row = row_index
+            name_column = current_name
+            record_book_column = current_record_book
+            break
+
+    # Ищем код группы в строках рядом с заголовком, затем по всему листу
+    group = ""
+    preferred = (
+        list(range(max(0, header_row - 3), header_row + 1))
+        if header_row is not None
+        else []
+    )
+    ordered_rows = preferred + [
+        row_index for row_index in range(len(df)) if row_index not in set(preferred)
+    ]
+
+    for row_index in ordered_rows:
+        for value in df.iloc[row_index].tolist():
             if pd.isna(value):
                 continue
 
@@ -85,30 +216,18 @@ def _read_excel(file_bytes: bytes) -> list[tuple[int, str, str, int, str | None]
         if group:
             break
 
-    # Ищем необходимые колонки по синонимам
-    for row_index, row in df.iterrows():
-        values = row.tolist()
-
-        name_column = find_column(values, COLUMN_ALIASES["student_name"])
-        record_book_column = find_column(values, COLUMN_ALIASES["record_book"])
-
-        if name_column is not None and record_book_column is not None:
-            header_row = row_index
-            break
-
-    type_of_study_column = None
-    if header_row is not None:
-        type_of_study_column = find_column(
-            df.iloc[header_row].tolist(), COLUMN_ALIASES["type_of_study"]
-        )
-
     if not group:
         raise ValueError("Не удалось определить группу из Excel")
 
     if header_row is None:
         raise ValueError("Не найдены необходимые колонки ФИО и зачётки")
 
+    type_of_study_column = _find_best_column(
+        df.iloc[header_row].tolist(), "type_of_study"
+    )
+
     records = []
+    seen_numbers = set()
 
     for row_index in range(header_row + 1, len(df)):
         full_name_value = df.iat[row_index, name_column]
@@ -118,52 +237,63 @@ def _read_excel(file_bytes: bytes) -> list[tuple[int, str, str, int, str | None]
             continue
 
         full_name = str(full_name_value).strip() if pd.notna(full_name_value) else ""
+        record_book = _parse_record_book(record_book_value)
+        excel_row = row_index + 1
 
-        if not full_name or pd.isna(record_book_value):
-            raise ValueError(
-                f"Строка Excel {row_index + 1}: отсутствует ФИО или номер зачётки"
+        if not full_name or not re.search(r"\w", full_name, re.UNICODE):
+            warnings.append(
+                f"Строка Excel {excel_row}: пропущена (отсутствует ФИО)"
             )
+            continue
 
-        try:
-            numeric_record_book = float(record_book_value)
+        if record_book is None:
+            warnings.append(
+                f"Строка Excel {excel_row}: пропущена "
+                f"(некорректный номер зачётки {record_book_value!r})"
+            )
+            continue
 
-            if not numeric_record_book.is_integer() or numeric_record_book <= 0:
-                raise ValueError
+        if record_book in seen_numbers:
+            warnings.append(
+                f"Строка Excel {excel_row}: пропущена "
+                f"(номер зачётки {record_book} уже встречался в файле)"
+            )
+            continue
 
-            record_book = int(numeric_record_book)
-
-        except (TypeError, ValueError, OverflowError) as exc:
-            raise ValueError(
-                f"Строка Excel {row_index + 1}: некорректный номер зачётки"
-            ) from exc
+        seen_numbers.add(record_book)
 
         type_of_study = None
         if type_of_study_column is not None:
             type_of_study_value = df.iat[row_index, type_of_study_column]
             if pd.notna(type_of_study_value):
-                type_of_study = str(type_of_study_value).strip() or None
+                type_of_study = _normalize_type_of_study(type_of_study_value)
 
-        records.append((row_index + 1, full_name, group, record_book, type_of_study))
+        records.append((excel_row, full_name, group, record_book, type_of_study))
 
     if not records:
         raise ValueError("В Excel-файле не найдены записи студентов")
 
-    numbers = [record[3] for record in records]
+    return records, warnings
 
-    if len(numbers) != len(set(numbers)):
-        raise ValueError("В Excel-файле повторяются номера зачёток")
 
+def _read_excel(file_bytes: bytes) -> list[tuple[int, str, str, int, str | None]]:
+    records, _ = _parse_excel(file_bytes)
     return records
 
 
-def parse_statement(source: str | Path | BinaryIO) -> list[dict[str, str | int]]:
+def parse_statement(
+    source: str | Path | BinaryIO, errors: list[str] | None = None
+) -> list[dict[str, str | int | None]]:
     """Parse a text-based PDF gradesheet into student records."""
     grade_values = {
         "отлично": 5,
         "хорошо": 4,
         "удовлетворительно": 3,
+        "неудовлетворительно": 2,
+        "не зачтено": 2,
         "неявка": 2,
     }
+    pass_values = {"зачтено", "зачтена", "зачтены", "зачет", "зачёт", "зач."}
     reader = PdfReader(source)
     text = "\n".join(page.extract_text() or "" for page in reader.pages)
 
@@ -172,7 +302,7 @@ def parse_statement(source: str | Path | BinaryIO) -> list[dict[str, str | int]]
         raise ValueError("Не удалось определить группу в ведомости")
     group = group_match.group(0)
 
-    students: list[dict[str, str | int]] = []
+    students: list[dict[str, str | int | None]] = []
     fragments = [re.sub(r"\s+", " ", line).strip() for line in text.splitlines()]
     record_number_pattern = re.compile(r"^\d{5,}$")
     student_number_pattern = re.compile(r"^\d{1,3}$")
@@ -206,9 +336,20 @@ def parse_statement(source: str | Path | BinaryIO) -> list[dict[str, str | int]]
             index += 1
             continue
         if grade is None:
-            raise ValueError(
-                f"Неизвестная оценка {grade_text!r} для студента {full_name!r}"
-            )
+            if grade_text in pass_values:
+                grade = None
+            else:
+                warning = (
+                    f"Неизвестная оценка {grade_text!r} для студента "
+                    f"{full_name!r}, запись пропущена"
+                )
+                if errors is not None:
+                    errors.append(warning)
+                    index += 1
+                    continue
+                raise ValueError(
+                    f"Неизвестная оценка {grade_text!r} для студента {full_name!r}"
+                )
         students.append({"group": group, "full_name": full_name, "grade": grade})
         index += 1
 
@@ -219,23 +360,33 @@ def parse_statement(source: str | Path | BinaryIO) -> list[dict[str, str | int]]
 
 def _parse_organizations(file_bytes: bytes) -> list[tuple[int, str, str | None]]:
     try:
-        text = file_bytes.decode("cp1251")
-    except UnicodeDecodeError as exc:
-        raise ValueError("Не удалось прочитать TXT в кодировке Windows-1251") from exc
+        text = file_bytes.decode("utf-8")
+    except UnicodeDecodeError:
+        try:
+            text = file_bytes.decode("cp1251")
+        except UnicodeDecodeError as exc:
+            raise ValueError(
+                "Не удалось прочитать TXT в кодировке UTF-8 или Windows-1251"
+            ) from exc
 
     organizations: list[tuple[int, str, str | None]] = []
     for line_number, line in enumerate(text.splitlines(), start=1):
-        line = line.strip()
+        line = line.strip().lstrip("\ufeff")
         if not line:
             continue
 
-        if "," in line:
-            name, address = (part.strip() for part in line.rsplit(",", 1))
-            if not name or not address:
-                raise ValueError(
-                    f"Строка {line_number}: ожидаются название и адрес компании"
-                )
-        else:
+        name: str | None = None
+        address: str | None = None
+
+        for separator in (",", ";", "\t"):
+            if separator in line:
+                candidate_name, _, candidate_address = line.rpartition(separator)
+                if candidate_name.strip() and candidate_address.strip():
+                    name = candidate_name.strip()
+                    address = candidate_address.strip()
+                break
+
+        if name is None:
             # A subset of supplied lines puts the city/village after the name
             # without a comma, e.g. `ООО "Company" г. Уфа`.
             match = ADDRESS_SUFFIX_PATTERN.search(line)
@@ -255,15 +406,18 @@ def _parse_organizations(file_bytes: bytes) -> list[tuple[int, str, str | None]]
     return organizations
 
 
+def _normalize_person_name(name: str) -> str:
+    return re.sub(r"\s+", " ", name.replace("ё", "е").strip().lower())
+
+
 async def import_students(
     session: AsyncSession, file_bytes: bytes, user_id: int | None = None
 ) -> ImportResult:
     repo = StudentRepository(session, user_id=user_id)
     created = skipped = 0
+    records, warnings = _parse_excel(file_bytes)
     try:
-        for _, full_name, group, record_book, type_of_study in _read_excel(
-            file_bytes
-        ):
+        for _, full_name, group, record_book, type_of_study in records:
             _, was_created = await repo.get_or_create(
                 full_name, group, record_book, type_of_study=type_of_study
             )
@@ -275,13 +429,14 @@ async def import_students(
         await session.rollback()
         raise
 
-    return ImportResult(created=created, skipped=skipped)
+    return ImportResult(created=created, skipped=skipped, errors=warnings)
 
 
 async def import_gradesheet(
     session: AsyncSession, source: str | Path | BinaryIO, user_id: int | None = None
 ) -> ImportResult:
-    records = parse_statement(source)
+    warnings: list[str] = []
+    records = parse_statement(source, errors=warnings)
     updated = 0
     try:
         group_result = await session.execute(
@@ -293,25 +448,46 @@ async def import_gradesheet(
         if group is None:
             raise ValueError(f"Группа {records[0]['group']!r} не найдена в базе данных")
 
-        for record in records:
-            stmt = select(Student).where(
-                Student.group_id == group.id,
-                Student.full_name == record["full_name"],
-                Student.user_id == user_id,
+        result = await session.execute(
+            select(Student).where(
+                Student.group_id == group.id, Student.user_id == user_id
             )
-            result = await session.execute(stmt)
-            matching_students = list(result.scalars().all())
-            if not matching_students:
-                raise ValueError(
-                    f"Студент {record['full_name']!r} не найден в группе "
-                    f"{record['group']!r}"
-                )
-            if len(matching_students) > 1:
-                raise ValueError(
-                    f"В группе {record['group']!r} найдено несколько студентов "
-                    f"с ФИО {record['full_name']!r}"
-                )
-            matching_students[0].grade = record["grade"]
+        )
+        students = list(result.scalars().all())
+        by_normalized: dict[str, list[Student]] = {}
+        for student in students:
+            by_normalized.setdefault(
+                _normalize_person_name(student.full_name), []
+            ).append(student)
+        all_names = list(by_normalized)
+
+        for record in records:
+            target = _normalize_person_name(str(record["full_name"]))
+            candidates = by_normalized.get(target, [])
+
+            if not candidates:
+                close = difflib.get_close_matches(target, all_names, n=1, cutoff=0.8)
+                if close:
+                    candidates = by_normalized[close[0]]
+                    warnings.append(
+                        f"Студент {record['full_name']!r} сопоставлен "
+                        f"с {candidates[0].full_name!r}"
+                    )
+
+            if len(candidates) != 1:
+                if not candidates:
+                    warnings.append(
+                        f"Студент {record['full_name']!r} не найден в группе "
+                        f"{record['group']!r}, оценка не обновлена"
+                    )
+                else:
+                    warnings.append(
+                        f"В группе {record['group']!r} найдено несколько студентов "
+                        f"с ФИО {record['full_name']!r}, оценка не обновлена"
+                    )
+                continue
+
+            candidates[0].grade = record["grade"]
             updated += 1
 
         await session.commit()
@@ -319,7 +495,7 @@ async def import_gradesheet(
         await session.rollback()
         raise
 
-    return ImportResult(created=updated, skipped=0)
+    return ImportResult(created=updated, skipped=0, errors=warnings)
 
 
 async def import_organizations(

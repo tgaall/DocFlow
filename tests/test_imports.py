@@ -19,10 +19,12 @@ from src.routers.imports import import_gradesheet_endpoint
 from src.routers.practices import create_practice
 from src.schemas.imports import ImportResult, PracticeCreate
 from src.services.imports import (
+    _parse_excel,
     _parse_organizations,
     _read_excel,
     import_organizations,
     import_students,
+    parse_statement,
 )
 
 
@@ -95,6 +97,204 @@ class ImportParsingTests(unittest.TestCase):
                 (3, "ФГБОУ ВО УГНТУ приемная комиссия", None),
             ],
         )
+
+
+class TolerantImportParsingTests(unittest.TestCase):
+    def make_workbook(
+        self,
+        title: str = "Список студентов группы БПО09и-25-03",
+        headers: tuple[str, ...] = ("№", "Фамилия, имя, отчество", "Направление", "Номер зачетки"),
+        rows: tuple[tuple, ...] = (
+            (1, "Иванов Иван Иванович", "бюджет", 251758),
+            (2, "Петров Петр Петрович", "платное", 251762),
+        ),
+    ) -> bytes:
+        workbook = Workbook()
+        sheet = workbook.active
+        sheet["A1"] = title
+        sheet.append(list(headers))
+        for row in rows:
+            sheet.append(list(row))
+        buffer = io.BytesIO()
+        workbook.save(buffer)
+        return buffer.getvalue()
+
+    def test_accepts_alternate_header_spellings(self) -> None:
+        content = self.make_workbook(
+            title="СПИСОК ГРУППЫ АСУ11-24-02",
+            headers=("№", "ФИО студента", "Основа обучения", "№ зачётной книжки"),
+            rows=((1, "Иванова Анна Ивановна", "Бюджет", 243321),),
+        )
+
+        records, warnings = _parse_excel(content)
+
+        self.assertEqual(
+            records,
+            [(3, "Иванова Анна Ивановна", "АСУ11-24-02", 243321, "бюджет")],
+        )
+        self.assertEqual(warnings, [])
+
+    def test_accepts_short_header_spellings(self) -> None:
+        content = self.make_workbook(
+            title="Список обучающихся группы ПРИ07-23-03",
+            headers=("№ п/п", "Фамилия И.О.", "Направление", "Зачетка"),
+            rows=((1, "Петров Петр Петрович", "договор", 232777),),
+        )
+
+        records, warnings = _parse_excel(content)
+
+        self.assertEqual(
+            records,
+            [(3, "Петров Петр Петрович", "ПРИ07-23-03", 232777, "договор")],
+        )
+        self.assertEqual(warnings, [])
+
+    def test_extracts_record_book_number_from_text(self) -> None:
+        content = self.make_workbook(
+            rows=(
+                (1, "Иванов Иван Иванович", "бюджет", "№ 251758"),
+                (2, "Петров Петр Петрович", "платное", "251762-Б"),
+                (3, "Сидоров Сидр Сидорович", "бюджет", 251763.0),
+                (4, "Смирнова Ольга Олеговна", "платное", "0251764"),
+            )
+        )
+
+        records, warnings = _parse_excel(content)
+
+        self.assertEqual([record[3] for record in records], [251758, 251762, 251763, 251764])
+        self.assertEqual(warnings, [])
+
+    def test_skips_broken_rows_and_collects_warnings(self) -> None:
+        content = self.make_workbook(
+            rows=(
+                (1, "Иванов Иван Иванович", "бюджет", 251758),
+                (2, None, "платное", 251762),
+                (3, "Сидоров Сидр Сидорович", "бюджет", "не указан"),
+                (4, "Петров Петр Петрович", "платное", 251758),
+            )
+        )
+
+        records, warnings = _parse_excel(content)
+
+        self.assertEqual(len(records), 1)
+        self.assertEqual(len(warnings), 3)
+        self.assertTrue(all("пропущена" in warning for warning in warnings))
+
+    def test_raises_when_header_columns_missing(self) -> None:
+        content = self.make_workbook(headers=("№", "Дисциплина", "Семестр"))
+
+        with self.assertRaises(ValueError):
+            _parse_excel(content)
+
+    def test_raises_when_group_cannot_be_detected(self) -> None:
+        content = self.make_workbook(title="Список студентов")
+
+        with self.assertRaises(ValueError):
+            _parse_excel(content)
+
+    def test_raises_when_no_valid_records(self) -> None:
+        content = self.make_workbook(rows=((1, None, "бюджет", "неверно"),))
+
+        with self.assertRaises(ValueError):
+            _parse_excel(content)
+
+    def test_normalizes_type_of_study_values(self) -> None:
+        content = self.make_workbook(
+            rows=(
+                (1, "Иванов Иван Иванович", "Бюджетная основа", 251758),
+                (2, "Петров Петр Петрович", "Коммерческая", 251762),
+                (3, "Сидоров Сидр Сидорович", "целевое", 251763),
+            )
+        )
+
+        records, _ = _parse_excel(content)
+
+        self.assertEqual(
+            [record[4] for record in records], ["бюджет", "платное", "целевое"]
+        )
+
+
+class _FakePdfPage:
+    def __init__(self, text: str) -> None:
+        self._text = text
+
+    def extract_text(self) -> str:
+        return self._text
+
+
+class _FakePdfReader:
+    def __init__(self, pages: list[_FakePdfPage]) -> None:
+        self.pages = pages
+
+
+class GradesheetParsingTests(unittest.TestCase):
+    STATEMENT_TEXT = "\n".join(
+        [
+            "Ведомость группы ПРИ07-23-03",
+            "1",
+            "Иванов Иван Иванович",
+            "251758",
+            "отлично",
+            "2",
+            "Петров Петр Петрович",
+            "251762",
+            "зачтено",
+            "3",
+            "Сидоров Сидр Сидорович",
+            "251763",
+            "зачет",
+            "4",
+            "Кузнецов Кирилл Кириллович",
+            "251764",
+            "незачёт",
+        ]
+    )
+
+    def parse_with_fake_reader(self, text: str, errors: list[str]) -> list:
+        fake_reader = _FakePdfReader([_FakePdfPage(text)])
+        with patch("src.services.imports.PdfReader", return_value=fake_reader):
+            return parse_statement(io.BytesIO(b"pdf"), errors=errors)
+
+    def test_accepts_pass_marks_and_skips_unknown_grades_with_warning(self) -> None:
+        errors: list[str] = []
+
+        students = self.parse_with_fake_reader(self.STATEMENT_TEXT, errors)
+
+        self.assertEqual(len(students), 3)
+        self.assertEqual(students[0]["grade"], 5)
+        self.assertIsNone(students[1]["grade"])
+        self.assertIsNone(students[2]["grade"])
+        self.assertEqual(len(errors), 1)
+        self.assertIn("Кузнецов", errors[0])
+
+    def test_raises_on_unknown_grade_without_errors_channel(self) -> None:
+        fake_reader = _FakePdfReader([_FakePdfPage(self.STATEMENT_TEXT)])
+        with patch("src.services.imports.PdfReader", return_value=fake_reader):
+            with self.assertRaises(ValueError):
+                parse_statement(io.BytesIO(b"pdf"))
+
+
+class TolerantOrganizationParsingTests(unittest.TestCase):
+    def test_accepts_utf8_and_semicolon_separator(self) -> None:
+        data = 'ООО "Рога", г. Уфа\nООО "Копыта"; г. Казань\n'.encode("utf-8")
+
+        organizations = _parse_organizations(data)
+
+        self.assertEqual(
+            organizations,
+            [
+                (1, 'ООО "Рога"', "г. Уфа"),
+                (2, 'ООО "Копыта"', "г. Казань"),
+            ],
+        )
+
+    def test_keeps_line_with_trailing_separator_as_name_only(self) -> None:
+        data = 'ООО "Компания",\n'.encode("utf-8")
+
+        organizations = _parse_organizations(data)
+
+        self.assertEqual(len(organizations), 1)
+        self.assertEqual(organizations[0][2], None)
 
 
 class GradesheetEndpointTests(unittest.IsolatedAsyncioTestCase):

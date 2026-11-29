@@ -949,18 +949,58 @@ const STUDENT_COLUMN_ALIASES = {
   ],
 };
 
+const STUDENT_COLUMN_RULES = {
+  studentName: (tokens) =>
+    tokens.has("фио") ||
+    [...tokens].some((token) =>
+      ["фамил", "студент", "обучающ", "учащ"].some((prefix) => token.startsWith(prefix))
+    ) ||
+    (tokens.has("имя") && tokens.has("отчество")),
+  recordBook: (tokens) =>
+    [...tokens].some((token) =>
+      ["зачетк", "зачетн", "книжк"].some((prefix) => token.startsWith(prefix))
+    ) ||
+    (tokens.has("зачет") && tokens.has("номер")),
+};
+
 function normalizeHeader(value) {
   return String(value).trim().toLowerCase().replaceAll("ё", "е").replace(/[^\p{L}\p{N}_]+/gu, " ").trim();
 }
 
-function findColumn(row, aliases) {
-  const normalizedAliases = new Set(aliases.map(normalizeHeader));
+function scoreHeaderCell(value, field) {
+  const normalized = normalizeHeader(value);
+  if (!normalized) return 0;
+  if (STUDENT_COLUMN_ALIASES[field].some((alias) => normalized === normalizeHeader(alias))) return 100;
+  if (STUDENT_COLUMN_RULES[field](new Set(normalized.split(" ")))) return 10;
+  return 0;
+}
+
+function findBestColumn(row, field) {
+  let bestIndex = -1;
+  let bestScore = 0;
   for (let index = 0; index < row.length; index += 1) {
     const value = row[index];
-    if (value === null || String(value).trim() === "") continue;
-    if (normalizedAliases.has(normalizeHeader(value))) return index;
+    if (value === null || value === undefined || String(value).trim() === "") continue;
+    const score = scoreHeaderCell(value, field);
+    if (score > bestScore) {
+      bestIndex = index;
+      bestScore = score;
+    }
   }
-  return -1;
+  return bestIndex;
+}
+
+function parseRecordBookValue(value) {
+  if (value === null || value === undefined || typeof value === "boolean") return null;
+  if (typeof value === "number") return Number.isInteger(value) && value > 0 ? value : null;
+  const text = String(value).trim();
+  if (!text) return null;
+  const compact = text.replace(/\s+/g, "");
+  const plain = compact.match(/^(\d+)(?:\.0+)?$/);
+  const digits = plain ? plain[1] : compact.replace(/\D/g, "");
+  if (!digits) return null;
+  const number = Number(digits);
+  return number > 0 ? number : null;
 }
 
 async function validateStudentsFile(file) {
@@ -971,10 +1011,33 @@ async function validateStudentsFile(file) {
   const sheetName = workbook.SheetNames[0];
   if (!sheetName) return { count: 0, errors: [importError("В Excel-файле нет листов.")] };
   const rows = window.XLSX.utils.sheet_to_json(workbook.Sheets[sheetName], { header: 1, defval: null, raw: true });
+
+  let headerIndex = -1;
+  let nameColumn = -1;
+  let recordBookColumn = -1;
+  for (let index = 0; index < rows.length; index += 1) {
+    const currentName = findBestColumn(rows[index], "studentName");
+    const currentRecordBook = findBestColumn(rows[index], "recordBook");
+    if (currentName >= 0 && currentRecordBook >= 0) {
+      headerIndex = index;
+      nameColumn = currentName;
+      recordBookColumn = currentRecordBook;
+      break;
+    }
+  }
+
+  // Ищем код группы в строках рядом с заголовком, затем по всему листу
   let group = "";
-  for (let index = 0; index < Math.min(rows.length, 20); index += 1) {
-    for (const value of rows[index]) {
-      if (value === null) continue;
+  const preferredRows = headerIndex >= 0
+    ? Array.from({ length: Math.min(4, headerIndex + 1) }, (_, offset) => headerIndex - offset)
+    : [];
+  const rowOrder = [
+    ...preferredRows,
+    ...rows.map((_, index) => index).filter((index) => !preferredRows.includes(index)),
+  ];
+  for (const rowIndex of rowOrder) {
+    for (const value of rows[rowIndex]) {
+      if (value === null || value === undefined) continue;
       const match = String(value).match(STUDENT_GROUP_PATTERN);
       if (match) {
         group = match[1];
@@ -983,62 +1046,31 @@ async function validateStudentsFile(file) {
     }
     if (group) break;
   }
-  let headerIndex = -1;
-  let nameColumn = -1;
-  let recordBookColumn = -1;
-  for (let index = 0; index < rows.length; index += 1) {
-    const currentName = findColumn(rows[index], STUDENT_COLUMN_ALIASES.studentName);
-    const currentRecordBook = findColumn(rows[index], STUDENT_COLUMN_ALIASES.recordBook);
-    if (currentName >= 0 && currentRecordBook >= 0) {
-      headerIndex = index;
-      nameColumn = currentName;
-      recordBookColumn = currentRecordBook;
-      break;
-    }
-  }
+
   const errors = [];
   if (!group) errors.push(importError("Не удалось определить группу из заголовка Excel."));
-  if (headerIndex < 0) errors.push(importError("Не найдены колонки «Фамилия, имя, отчество» и «Номер зачетки»."));
+  if (headerIndex < 0) errors.push(importError("Не найдены колонки с ФИО и номером зачётки."));
   if (errors.length) return { count: 0, errors };
 
+  // Строки с проблемами пропускаем: сервер импортирует корректные записи
+  // и вернёт список пропущенных
   const records = [];
-  const invalidRows = new Set();
+  const seen = new Map();
   for (let index = headerIndex + 1; index < rows.length; index += 1) {
     const fullNameValue = rows[index][nameColumn];
     const recordBookValue = rows[index][recordBookColumn];
-    const emptyName = fullNameValue === null || String(fullNameValue).trim() === "";
-    const emptyRecordBook = recordBookValue === null || String(recordBookValue).trim() === "";
+    const emptyName = fullNameValue === null || fullNameValue === undefined || String(fullNameValue).trim() === "";
+    const emptyRecordBook = recordBookValue === null || recordBookValue === undefined || String(recordBookValue).trim() === "";
     if (emptyName && emptyRecordBook) continue;
     const rowNumber = index + 1;
-    if (emptyName || emptyRecordBook) {
-      errors.push(importError("Отсутствует ФИО или номер зачётки.", rowNumber));
-      invalidRows.add(rowNumber);
-      continue;
-    }
-    const recordBook = Number(recordBookValue);
-    if (!Number.isInteger(recordBook) || recordBook <= 0) {
-      errors.push(importError("Некорректный номер зачётки.", rowNumber));
-      invalidRows.add(rowNumber);
-      continue;
-    }
+    const recordBook = parseRecordBookValue(recordBookValue);
+    if (emptyName || recordBook === null) continue;
+    if (seen.has(recordBook)) continue;
+    seen.set(recordBook, rowNumber);
     records.push({ row: rowNumber, fullName: String(fullNameValue).trim(), recordBook });
   }
-  const seen = new Map();
-  records.forEach((record) => {
-    if (seen.has(record.recordBook)) {
-      invalidRows.add(record.row);
-      invalidRows.add(seen.get(record.recordBook).row);
-    } else {
-      seen.set(record.recordBook, record);
-    }
-  });
-  if (invalidRows.size) {
-    const duplicateRows = records.filter((record) => invalidRows.has(record.row) && !errors.some((error) => error.row === record.row));
-    duplicateRows.forEach((record) => errors.push(importError("Номер зачётки повторяется в файле.", record.row)));
-  }
   if (!records.length) errors.push(importError("В Excel-файле не найдены записи студентов."));
-  const count = records.filter((record) => !invalidRows.has(record.row)).length;
-  return { count, errors };
+  return { count: records.length, errors };
 }
 
 function encodeCp1251(text) {
@@ -1074,20 +1106,8 @@ async function validateOrganizationsFile(file) {
   }
   text = text.replace(/^\uFEFF/, "");
   const errors = [];
-  let count = 0;
-  text.split(/\r?\n/).forEach((sourceLine, index) => {
-    const line = sourceLine.trim();
-    if (!line) return;
-    if (line.includes(",")) {
-      const separator = line.lastIndexOf(",");
-      if (!line.slice(0, separator).trim() || !line.slice(separator + 1).trim()) {
-        errors.push(importError("Ожидаются название и адрес организации.", index + 1));
-        return;
-      }
-    }
-    count += 1;
-  });
-  if (!count && !errors.length) errors.push(importError("В TXT-файле не найдены организации."));
+  const count = text.split(/\r?\n/).filter((line) => line.trim()).length;
+  if (!count) errors.push(importError("В TXT-файле не найдены организации."));
   let uploadFile = file;
   if (encoding === "utf-8" && !errors.length) {
     try {
@@ -1253,9 +1273,11 @@ async function submitImport(event) {
   progress.value = 0;
   try {
     const response = await uploadImport(IMPORT_CONFIG[importState.type].endpoint, importState.uploadFile);
-    const message = isGradesheet
+    const warningCount = Array.isArray(response?.errors) ? response.errors.length : 0;
+    const message = (isGradesheet
       ? `Обновлено оценок: ${response.created}.`
-      : `Создано: ${response.created}, пропущено: ${response.skipped}.`;
+      : `Создано: ${response.created}, пропущено: ${response.skipped}.`)
+      + (warningCount ? ` Внимание: сервер пропустил ${warningCount} проблемных записей.` : "");
     resetImport({ keepMessage: true });
     showInline("import-message", message);
     showToast(isGradesheet ? "Оценки обновлены." : "Импорт завершён.");
