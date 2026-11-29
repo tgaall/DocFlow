@@ -13,12 +13,12 @@
     />
     <link rel="stylesheet" href="./vendor/choices.min.css" />
     <link rel="stylesheet" href="./vendor/flatpickr.min.css" />
-    <link rel="stylesheet" href="./style.css?v=11" />
+    <link rel="stylesheet" href="./style.css?v=12" />
     <script src="./vendor/xlsx.full.min.js" defer></script>
     <script src="./vendor/choices.min.js" defer></script>
     <script src="./vendor/flatpickr.min.js" defer></script>
     <script src="./vendor/flatpickr.ru.js" defer></script>
-    <script src="./app.js?v=18" defer></script>
+    <script src="./app.js?v=19" defer></script>
   </head>
   <body>
     <svg class="svg-sprite" aria-hidden="true">
@@ -83,6 +83,7 @@
           <a href="#imports" data-route="imports">Импорт</a>
           <a href="#practice" data-route="practice">Практики</a>
           <a href="#assignments" data-route="assignments">Распределение</a>
+          <a href="#review" data-route="review">Проверка данных</a>
           <a href="#documents" data-route="documents">Документы</a>
           <a href="#templates" data-route="templates">Шаблоны</a>
         </nav>
@@ -269,6 +270,40 @@
             </form>
           </div>
           <div id="distribution-message" class="state-message" role="status" hidden><p></p><button id="distribution-retry" class="button secondary" type="button" hidden>Повторить</button></div>
+        </section>
+
+        <section id="review" class="screen wide-screen" data-screen="review" aria-labelledby="review-title" hidden>
+          <a id="review-back" class="review-back" href="#review" hidden>&larr; К выбору группы</a>
+          <header class="screen-header">
+            <p class="eyebrow">Перед экспортом документов</p>
+            <h1 id="review-title">Проверка данных студентов</h1>
+            <p id="review-description" class="screen-description">Выберите учебную группу для проверки и редактирования данных перед формированием документов.</p>
+          </header>
+
+          <section id="review-setup" class="panel review-setup" aria-labelledby="review-setup-title">
+            <h2 id="review-setup-title">Новая проверка</h2>
+            <div class="compact-field"><label for="review-group-start">Учебная группа</label><select id="review-group-start" class="placeholder-select" name="group_id"><option value="">Выберите группу…</option></select></div>
+            <button id="review-start" class="button primary" type="button">Перейти к проверке</button>
+          </section>
+
+          <div id="review-workspace" hidden>
+            <div class="bulk-panel review-toolbar" aria-label="Группа проверки">
+              <div class="compact-field"><label for="review-group">Группа</label><select id="review-group" class="placeholder-select" name="group_id"><option value="">Выберите группу</option></select></div>
+              <button id="review-submit" class="button primary" type="submit" form="review-form">Сохранить и перейти к документам</button>
+            </div>
+
+            <div id="review-loading" class="panel distribution-skeleton" hidden><span class="skeleton"></span><span class="skeleton"></span><span class="skeleton"></span></div>
+
+            <form id="review-form" hidden>
+              <div class="distribution-table-wrapper">
+                <table id="review-table">
+                  <thead><tr><th scope="col">ФИО</th><th scope="col">Форма обучения</th><th scope="col">Оценка</th><th scope="col">Номер зачётки</th></tr></thead>
+                  <tbody id="review-body"></tbody>
+                </table>
+              </div>
+            </form>
+          </div>
+          <div id="review-message" class="state-message" role="status" hidden><p></p><button id="review-retry" class="button secondary" type="button" hidden>Повторить</button></div>
         </section>
 
         <section id="documents" class="screen" data-screen="documents" aria-labelledby="documents-title" hidden>

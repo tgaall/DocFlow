@@ -8,9 +8,18 @@ const data = {
   assignmentsByPractice: new Map(),
 };
 
-const ROUTES = new Set(["overview", "imports", "practice", "assignments", "documents", "templates"]);
+const ROUTES = new Set(["overview", "imports", "practice", "assignments", "review", "documents", "templates"]);
 const SELECT_ALL_PRACTICES_VALUE = "__select_all_practices__";
 const PAYMENT_TYPE_OPTIONS = ["С оплатой", "Без оплаты"];
+const GRADE_OPTIONS = [
+  { label: "не выставлена", value: "" },
+  { label: "5 (отлично)", value: "5" },
+  { label: "4 (хорошо)", value: "4" },
+  { label: "3 (удовлетворит.)", value: "3" },
+  { label: "2 (неудовлетворит.)", value: "2" },
+];
+const REVIEW_DESCRIPTION_SETUP = "Выберите учебную группу для проверки и редактирования данных перед формированием документов.";
+const REVIEW_DESCRIPTION_TABLE = "Проверьте и при необходимости отредактируйте данные перед формированием документов.";
 const MAX_IMPORT_SIZE = 5 * 1024 * 1024;
 const IMPORT_CONFIG = {
   students: {
@@ -54,6 +63,7 @@ const choiceInstances = new WeakMap();
 let authMode = "login";
 let currentRoute = "overview";
 let distributionRequestId = 0;
+let reviewRequestId = 0;
 let documentSequence = 0;
 let toastTimer;
 
@@ -316,6 +326,8 @@ function updatePracticeSelectors() {
 
   fillSelect($("distribution-group"), "Выберите группу", groupOptions());
   updateDistributionPracticeSelect();
+  fillSelect($("review-group-start"), "Выберите группу…", groupOptions());
+  fillSelect($("review-group"), "Выберите группу", groupOptions());
   fillSelect($("distribution-bulk-organization"), "Не менять", organizationOptions());
   fillSelect($("distribution-bulk-supervisor"), "Не менять", supervisorOptions());
   fillSelect($("distribution-bulk-payment-type"), "Не менять", stringOptions(PAYMENT_TYPE_OPTIONS));
@@ -820,6 +832,126 @@ async function submitDistribution(event) {
 
 function refreshOverviewInBackground() {
   refreshData({ showLoading: false }).then(renderOverview).catch(() => {});
+}
+
+function setReviewStep(step) {
+  const tableStep = step === "table";
+  $("review-setup").hidden = tableStep;
+  $("review-workspace").hidden = !tableStep;
+  $("review-back").hidden = !tableStep;
+  $("review-description").textContent = tableStep ? REVIEW_DESCRIPTION_TABLE : REVIEW_DESCRIPTION_SETUP;
+  showInline("review-message");
+}
+
+function renderReviewTable(students) {
+  const rows = students.map((student) => {
+    const row = document.createElement("tr");
+    row.dataset.studentId = String(student.id);
+    const nameCell = document.createElement("th");
+    nameCell.scope = "row";
+    nameCell.textContent = student.full_name;
+    row.append(nameCell);
+    const formCell = document.createElement("td");
+    formCell.textContent = student.type_of_study || "—";
+    row.append(formCell);
+    const gradeCell = document.createElement("td");
+    const select = document.createElement("select");
+    select.name = "grade";
+    select.setAttribute("aria-label", `Оценка: ${student.full_name}`);
+    const currentGrade = student.grade == null ? "" : String(student.grade);
+    GRADE_OPTIONS.forEach(({ label, value }) => {
+      const option = new Option(label, value);
+      if (value === currentGrade) {
+        option.selected = true;
+        option.setAttribute("selected", "");
+      }
+      select.add(option);
+    });
+    gradeCell.append(select);
+    row.append(gradeCell);
+    const recordCell = document.createElement("td");
+    recordCell.textContent = student.record_book;
+    row.append(recordCell);
+    return row;
+  });
+  $("review-body").replaceChildren(...rows);
+  initializeChoices(Array.from($("review-body").querySelectorAll("select")));
+}
+
+async function loadReviewStudents() {
+  const groupId = $("review-group").value;
+  if (!groupId) {
+    showInline("review-message", "Выберите группу.", true);
+    return;
+  }
+  const requestId = ++reviewRequestId;
+  $("review-form").hidden = true;
+  $("review-loading").hidden = false;
+  showInline("review-message");
+  try {
+    const students = await api(`/students?group_id=${encodeURIComponent(groupId)}`);
+    if (requestId !== reviewRequestId) return;
+    $("review-loading").hidden = true;
+    if (!students.length) {
+      showInline("review-message", "В выбранной группе нет студентов. Загрузите список на вкладке «Импорт».", true);
+      return;
+    }
+    renderReviewTable(students);
+    $("review-form").hidden = false;
+  } catch (error) {
+    if (requestId !== reviewRequestId || error.status === 401) return;
+    $("review-loading").hidden = true;
+    showInline("review-message", friendlyError(error), true);
+  }
+}
+
+function startReview() {
+  const groupId = $("review-group-start").value;
+  if (!groupId) {
+    showInline("review-message", "Выберите учебную группу.", true);
+    return;
+  }
+  const select = $("review-group");
+  const option = Array.from(select.options).find((item) => item.value === groupId);
+  if (option) {
+    option.selected = true;
+    option.setAttribute("selected", "");
+  }
+  syncChoices(select, false);
+  setReviewStep("table");
+  loadReviewStudents();
+}
+
+async function submitReview(event) {
+  event.preventDefault();
+  const rows = Array.from($("review-body").rows);
+  if (!rows.length) return;
+  const payload = rows.map((row) => {
+    const value = row.querySelector('[name="grade"]').value;
+    return { id: Number(row.dataset.studentId), grade: value === "" ? null : Number(value) };
+  });
+
+  const button = $("review-submit");
+  setButtonBusy(button, true, "Сохранение…");
+  showInline("review-message");
+  try {
+    const updated = await api("/students/grades", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const gradesById = new Map(updated.map((student) => [student.id, student.grade]));
+    data.students.forEach((student) => {
+      if (gradesById.has(student.id)) student.grade = gradesById.get(student.id);
+    });
+    showToast("Данные студентов сохранены.");
+    navigate("documents");
+  } catch (error) {
+    if (error.status === 401) return;
+    showInline("review-message", friendlyError(error), true);
+  } finally {
+    setButtonBusy(button, false);
+  }
 }
 
 async function submitPracticeForm(form, endpoint, messageId, successMessage) {
@@ -1713,6 +1845,17 @@ function bindEvents() {
     if ($("distribution-retry").dataset.action === "save") $("distribution-form").requestSubmit();
     else refreshDistributionSafely();
   });
+
+  $("review-start").addEventListener("click", startReview);
+  $("review-back").addEventListener("click", (event) => {
+    event.preventDefault();
+    setReviewStep("setup");
+  });
+  $("review-group").addEventListener("change", () => {
+    if (!$("review-workspace").hidden) loadReviewStudents();
+  });
+  $("review-form").addEventListener("submit", submitReview);
+  $("review-retry").addEventListener("click", loadReviewStudents);
 
   document.querySelectorAll('input[name="document_type"]').forEach((input) => {
     input.addEventListener("change", updateDocumentPracticeControl);

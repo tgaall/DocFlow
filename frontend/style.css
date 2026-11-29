@@ -1318,22 +1318,26 @@ progress:indeterminate {
   box-shadow: var(--shadow-card);
 }
 
-#distribution-table {
+#distribution-table,
+#review-table {
   width: 100%;
   min-width: 940px;
   border-collapse: collapse;
   table-layout: auto;
 }
 
-#distribution-table th,
-#distribution-table td {
+#distribution-table,
+#review-table th,
+#distribution-table,
+#review-table td {
   padding: 10px 12px;
   border-bottom: 1px solid var(--line);
   text-align: left;
   vertical-align: middle;
 }
 
-#distribution-table thead th {
+#distribution-table,
+#review-table thead th {
   background: var(--surface-alt);
   color: var(--muted);
   font-size: 10px;
@@ -1343,39 +1347,46 @@ progress:indeterminate {
   white-space: nowrap;
 }
 
-#distribution-table tbody th {
+#distribution-table,
+#review-table tbody th {
   min-width: 170px;
   font-size: 12px;
   font-weight: 700;
 }
 
-#distribution-table tbody tr:last-child > * {
+#distribution-table,
+#review-table tbody tr:last-child > * {
   border-bottom: 0;
 }
 
-#distribution-table select {
+#distribution-table,
+#review-table select {
   min-width: 130px;
   min-height: 38px;
   font-size: 12px;
 }
 
-#distribution-table .choices {
+#distribution-table,
+#review-table .choices {
   min-width: 130px;
   margin-bottom: 0;
   font-size: 12px;
 }
 
-#distribution-table .choices__inner {
+#distribution-table,
+#review-table .choices__inner {
   min-height: 38px;
   padding: 3px 8px;
   font-size: 12px;
 }
 
-#distribution-table .choices__list--single {
+#distribution-table,
+#review-table .choices__list--single {
   padding: 5px 20px 5px 2px;
 }
 
-#distribution-table .status-badge {
+#distribution-table,
+#review-table .status-badge {
   white-space: nowrap;
 }
 
@@ -1396,6 +1407,50 @@ progress:indeterminate {
 
 .distribution-skeleton .skeleton {
   height: 42px;
+}
+
+/* Review */
+.review-back {
+  display: inline-block;
+  margin-bottom: 10px;
+  color: var(--muted);
+  font-size: 13px;
+  text-decoration: none;
+}
+
+.review-back:hover {
+  color: var(--accent);
+}
+
+.review-setup {
+  display: grid;
+  gap: 14px;
+  max-width: 520px;
+}
+
+.review-setup .button {
+  justify-self: start;
+}
+
+.review-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: flex-end;
+  justify-content: space-between;
+  background: var(--surface);
+}
+
+.review-toolbar .compact-field {
+  max-width: 320px;
+}
+
+.review-toolbar .button {
+  white-space: nowrap;
+}
+
+#review-table {
+  min-width: 640px;
 }
 
 .status-badge {

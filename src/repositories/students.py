@@ -71,6 +71,24 @@ class StudentRepository:
         result = await self.session.execute(stmt)
         return list(result.scalars().all())
 
+    async def update_grades(self, updates: list[tuple[int, int | None]]) -> list[StudentModel]:
+        ids = [student_id for student_id, _ in updates]
+        stmt = select(StudentModel).where(
+            StudentModel.id.in_(ids),
+            StudentModel.user_id == self.user_id,
+        )
+        students = {
+            student.id: student
+            for student in (await self.session.execute(stmt)).scalars().all()
+        }
+        missing = [student_id for student_id in ids if student_id not in students]
+        if missing:
+            raise ValueError(f"Студенты не найдены: {missing}")
+        for student_id, grade in updates:
+            students[student_id].grade = grade
+        await self.session.flush()
+        return [students[student_id] for student_id in ids]
+
 
 class GroupRepository:
     def __init__(self, session: AsyncSession, user_id: int | None = None) -> None:

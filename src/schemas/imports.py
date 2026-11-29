@@ -1,6 +1,6 @@
 from datetime import date
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 
 # import
@@ -43,6 +43,11 @@ class StudentRead(BaseModel):
     record_book: int
     type_of_study: str | None = None
     grade: int | None = None
+
+
+class StudentGradeUpdate(BaseModel):
+    id: int
+    grade: int | None = Field(default=None, ge=2, le=5)
 
 
 # Practises
