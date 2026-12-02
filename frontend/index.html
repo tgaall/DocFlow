@@ -13,12 +13,12 @@
     />
     <link rel="stylesheet" href="./vendor/choices.min.css" />
     <link rel="stylesheet" href="./vendor/flatpickr.min.css" />
-    <link rel="stylesheet" href="./style.css?v=12" />
+    <link rel="stylesheet" href="./style.css?v=13" />
     <script src="./vendor/xlsx.full.min.js" defer></script>
     <script src="./vendor/choices.min.js" defer></script>
     <script src="./vendor/flatpickr.min.js" defer></script>
     <script src="./vendor/flatpickr.ru.js" defer></script>
-    <script src="./app.js?v=25" defer></script>
+    <script src="./app.js?v=26" defer></script>
   </head>
   <body>
     <svg class="svg-sprite" aria-hidden="true">
@@ -37,6 +37,29 @@
     </svg>
 
     <div id="toast-region" class="toast-region" aria-live="polite" aria-atomic="true"></div>
+
+    <dialog id="organization-dialog" class="organization-dialog" aria-labelledby="organization-dialog-title">
+      <form id="organization-form" novalidate>
+        <div class="organization-dialog-content">
+          <p class="eyebrow">Новая организация</p>
+          <h2 id="organization-dialog-title">Добавить предприятие</h2>
+          <p class="organization-dialog-description">Укажите название и, если известно, адрес предприятия.</p>
+          <div id="organization-name-field" class="field">
+            <label for="organization-name">Название предприятия</label>
+            <input id="organization-name" name="name" required maxlength="255" autocomplete="organization" aria-describedby="organization-name-error" />
+            <p id="organization-name-error" class="field-error" role="alert" hidden></p>
+          </div>
+          <div class="field organization-address-field">
+            <label for="organization-address">Адрес <span class="organization-optional">необязательно</span></label>
+            <input id="organization-address" name="address" maxlength="255" autocomplete="street-address" />
+          </div>
+        </div>
+        <div class="organization-dialog-actions">
+          <button id="organization-cancel" class="button secondary" type="button">Отмена</button>
+          <button id="organization-submit" class="button primary" type="submit">Добавить</button>
+        </div>
+      </form>
+    </dialog>
 
     <main id="auth-view" class="auth-view">
       <section class="auth-card" aria-labelledby="auth-title">

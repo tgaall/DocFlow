@@ -71,6 +71,8 @@ let reviewRequestId = 0;
 let documentSequence = 0;
 let toastTimer;
 let organizationCreateRequestPending = false;
+let organizationDialogSelect = null;
+let organizationDialogOpener = null;
 
 class ApiError extends Error {
   constructor(status, detail = "") {
@@ -296,51 +298,69 @@ function bindOrganizationChoices(select, choices) {
     ) return;
     event.preventDefault();
     event.stopPropagation();
-    createOrganization(select);
+    openOrganizationDialog(select);
   });
   choices.containerOuter.element.addEventListener("click", (event) => {
     if (!event.target.closest("[data-create-organization-action]")) return;
     event.preventDefault();
     event.stopPropagation();
-    createOrganization(select);
+    openOrganizationDialog(select);
   });
 }
 
-async function createOrganization(select = null, triggerButton = null) {
+function openOrganizationDialog(select = null, triggerButton = null) {
   const choices = select ? choiceInstances.get(select) : null;
   if (select && !choices) return;
-  if (organizationCreateRequestPending) {
+  if (organizationCreateRequestPending || $("organization-dialog").open) return;
+
+  organizationDialogSelect = select;
+  organizationDialogOpener = triggerButton || document.activeElement || select;
+  $("organization-form").reset();
+  showOrganizationNameError("");
+  $("organization-name").value = select ? organizationSearchTerms.get(select) || "" : "";
+  $("organization-dialog").showModal();
+  $("organization-name").focus();
+}
+
+function showOrganizationNameError(message) {
+  const field = $("organization-name-field");
+  const input = $("organization-name");
+  const error = $("organization-name-error");
+  field.classList.toggle("has-error", Boolean(message));
+  input.setAttribute("aria-invalid", String(Boolean(message)));
+  error.textContent = message;
+  error.hidden = !message;
+}
+
+async function submitOrganization(event) {
+  event.preventDefault();
+  if (organizationCreateRequestPending) return;
+
+  const name = $("organization-name").value.trim();
+  if (!name) {
+    showOrganizationNameError("Введите название предприятия.");
+    $("organization-name").focus();
     return;
   }
 
+  const address = $("organization-address").value.trim();
+  const targetSelect = organizationDialogSelect;
+  const triggerButton = organizationDialogOpener instanceof HTMLButtonElement
+    ? organizationDialogOpener
+    : null;
   organizationCreateRequestPending = true;
-  organizationSelects().forEach((organizationSelect) => {
-    choiceInstances.get(organizationSelect)?.disable();
-  });
-  let requestStarted = false;
+  organizationSelects().forEach((select) => choiceInstances.get(select)?.disable());
+  if (triggerButton) setButtonBusy(triggerButton, true, "Сохранение…");
+  $("organization-submit").disabled = true;
+  $("organization-cancel").disabled = true;
+
   try {
-    const suggestedName = select ? organizationSearchTerms.get(select) || "" : "";
-    const name = window.prompt("Введите название предприятия:", suggestedName);
-    if (name === null) return;
-    if (!name.trim()) {
-      showToast("Введите название предприятия.", true);
-      return;
-    }
-
-    const address = window.prompt(
-      "Введите адрес предприятия (необязательно):",
-      "",
-    );
-    if (address === null) return;
-
-    if (triggerButton) setButtonBusy(triggerButton, true, "Сохранение…");
-    requestStarted = true;
     const organization = await api("/organizations/create", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        name: name.trim(),
-        address: address?.trim() || null,
+        name,
+        address: address || null,
       }),
     });
     if (
@@ -357,9 +377,10 @@ async function createOrganization(select = null, triggerButton = null) {
     );
     if (existingIndex === -1) data.organizations.push(organization);
     else data.organizations[existingIndex] = organization;
-    updateOrganizationSelectors(select, organization.id);
+    $("organization-dialog").close();
+    updateOrganizationSelectors(targetSelect, organization.id);
     renderOverview();
-    showToast(select
+    showToast(targetSelect
       ? `Предприятие «${organization.name}» сохранено и выбрано.`
       : `Предприятие «${organization.name}» добавлено.`);
   } catch (error) {
@@ -367,15 +388,28 @@ async function createOrganization(select = null, triggerButton = null) {
       const message = error instanceof ApiError
         ? friendlyError(error)
         : error.message || "Не удалось создать предприятие.";
-      showToast(message, true);
+      showOrganizationNameError(message);
     }
   } finally {
     organizationSelects().forEach((organizationSelect) => {
       choiceInstances.get(organizationSelect)?.enable();
     });
-    if (triggerButton && requestStarted) setButtonBusy(triggerButton, false);
+    if (triggerButton) setButtonBusy(triggerButton, false);
+    $("organization-submit").disabled = false;
+    $("organization-cancel").disabled = false;
     organizationCreateRequestPending = false;
   }
+}
+
+function closeOrganizationDialog() {
+  if ($("organization-dialog").open) $("organization-dialog").close();
+}
+
+function restoreOrganizationDialogFocus() {
+  const opener = organizationDialogOpener;
+  organizationDialogSelect = null;
+  organizationDialogOpener = null;
+  if (!$("app-shell").hidden && opener?.isConnected && !opener.disabled) opener.focus();
 }
 
 function updateOrganizationSelectors(targetSelect, organizationId) {
@@ -752,6 +786,7 @@ function showLogin(message = "") {
   clearDocumentHistory();
   data.user = null;
   $("app-shell").hidden = true;
+  if ($("organization-dialog").open) $("organization-dialog").close();
   $("auth-view").hidden = false;
   $("sidebar-username").textContent = "";
   $("auth-form").reset();
@@ -2054,6 +2089,15 @@ function bindEvents() {
   });
   $("overview-retry").addEventListener("click", () => refreshData().catch(() => {}));
   $("auth-form").addEventListener("submit", submitAuth);
+  $("organization-form").addEventListener("submit", submitOrganization);
+  $("organization-cancel").addEventListener("click", closeOrganizationDialog);
+  $("organization-dialog").addEventListener("close", restoreOrganizationDialogFocus);
+  $("organization-dialog").addEventListener("cancel", (event) => {
+    if (organizationCreateRequestPending) event.preventDefault();
+  });
+  $("organization-name").addEventListener("input", () => {
+    if ($("organization-name").value.trim()) showOrganizationNameError("");
+  });
   $("auth-toggle").addEventListener("click", () => {
     authMode = authMode === "login" ? "register" : "login";
     $("auth-form").reset();
@@ -2083,7 +2127,7 @@ function bindEvents() {
   $("import-file-remove").addEventListener("click", () => resetImport());
   $("import-download-report").addEventListener("click", downloadImportReport);
   $("import-add-organization").addEventListener("click", (event) => {
-    createOrganization(null, event.currentTarget);
+    openOrganizationDialog(null, event.currentTarget);
   });
   $("import-form").addEventListener("submit", submitImport);
   bindDropzone();

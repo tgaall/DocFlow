@@ -1659,6 +1659,85 @@ progress:indeterminate {
   color: var(--red);
 }
 
+/* Organization creation dialog */
+.organization-dialog {
+  width: min(480px, calc(100vw - 32px));
+  max-width: none;
+  max-height: calc(100vh - 32px);
+  padding: 0;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xl);
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow-lift);
+}
+
+.organization-dialog::backdrop {
+  background: rgba(31, 36, 48, 0.48);
+  backdrop-filter: blur(2px);
+}
+
+.organization-dialog-content {
+  padding: 26px 26px 8px;
+}
+
+.organization-dialog-content .eyebrow {
+  margin-bottom: 6px;
+}
+
+.organization-dialog-content h2 {
+  margin-bottom: 8px;
+  font-size: 20px;
+}
+
+.organization-dialog-description {
+  margin-bottom: 22px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.organization-dialog .field {
+  margin-bottom: 18px;
+}
+
+.organization-optional {
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 400;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.organization-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  padding: 16px 26px 22px;
+  border-top: 1px solid var(--line);
+  background: var(--surface-alt);
+}
+
+.organization-dialog-actions .button {
+  min-width: 104px;
+}
+
+.organization-dialog[open] {
+  animation: organization-dialog-enter 140ms ease-out;
+}
+
+@keyframes organization-dialog-enter {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.99);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
 @media (max-width: 1100px) {
   .bulk-grid {
     grid-template-columns: repeat(2, minmax(160px, 1fr));
@@ -1731,6 +1810,19 @@ progress:indeterminate {
 }
 
 @media (max-width: 520px) {
+  .organization-dialog-content {
+    padding: 22px 20px 4px;
+  }
+
+  .organization-dialog-actions {
+    padding: 14px 20px 18px;
+  }
+
+  .organization-dialog-actions .button {
+    flex: 1;
+    min-width: 0;
+  }
+
   .auth-card {
     padding: 26px 22px;
   }
