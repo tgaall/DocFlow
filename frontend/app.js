@@ -61,6 +61,8 @@ const importState = {
 };
 const documentHistory = [];
 const choiceInstances = new WeakMap();
+const organizationSearchTerms = new WeakMap();
+const organizationActionFrames = new WeakMap();
 let authMode = "login";
 let currentRoute = "overview";
 let showingArchivedPractices = false;
@@ -68,6 +70,7 @@ let distributionRequestId = 0;
 let reviewRequestId = 0;
 let documentSequence = 0;
 let toastTimer;
+let organizationCreateRequestPending = false;
 
 class ApiError extends Error {
   constructor(status, detail = "") {
@@ -223,6 +226,181 @@ function syncChoices(select, deselectAll = true) {
   choices.refresh(false, false, deselectAll);
 }
 
+function isOrganizationSelect(select) {
+  return select.id === "distribution-bulk-organization"
+    || select.matches('#distribution-body select[name="organization_id"]');
+}
+
+function isDistributionSelect(select) {
+  return Boolean(select.closest("#assignments"));
+}
+
+function organizationSelects() {
+  return [
+    $("distribution-bulk-organization"),
+    ...document.querySelectorAll('#distribution-body select[name="organization_id"]'),
+  ].filter(Boolean);
+}
+
+function updateOrganizationSearchAction(select, choices, query, resultCount) {
+  const searchTerm = query.trim();
+  organizationSearchTerms.set(select, searchTerm);
+  window.cancelAnimationFrame(organizationActionFrames.get(select));
+  organizationActionFrames.set(select, window.requestAnimationFrame(() => {
+    const choiceList = choices.choiceList.element;
+    let action = choiceList.querySelector("[data-create-organization-action]");
+    if (!action) {
+      action = document.createElement("div");
+      action.className = "choices__item choices__item--choice choices__item--selectable";
+      action.dataset.createOrganizationAction = "true";
+      action.setAttribute("role", "option");
+      action.setAttribute("tabindex", "0");
+      choiceList.append(action);
+    }
+    const currentSearch = choices.containerOuter.element.querySelector(".choices__input")?.value.trim();
+    organizationSearchTerms.set(select, currentSearch || "");
+    action.textContent = currentSearch
+      ? `Добавить новое предприятие «${currentSearch}»`
+      : "Добавить новое предприятие";
+  }));
+}
+
+function bindOrganizationChoices(select, choices) {
+  if (!isOrganizationSelect(select) || select.dataset.organizationChoicesBound) return;
+  select.dataset.organizationChoicesBound = "true";
+
+  select.addEventListener("search", (event) => {
+    updateOrganizationSearchAction(
+      select,
+      choices,
+      event.detail?.value || "",
+      event.detail?.resultCount || 0,
+    );
+  });
+  select.addEventListener("showDropdown", () => {
+    updateOrganizationSearchAction(
+      select,
+      choices,
+      choices.containerOuter.element.querySelector(".choices__input")?.value || "",
+      choices.activeChoices.length,
+    );
+  });
+  select.addEventListener("hideDropdown", () => {
+    window.cancelAnimationFrame(organizationActionFrames.get(select));
+    choices.choiceList.element.querySelector("[data-create-organization-action]")?.remove();
+  });
+  choices.choiceList.element.addEventListener("keydown", (event) => {
+    if (
+      event.key !== "Enter"
+      || !event.target.closest("[data-create-organization-action]")
+    ) return;
+    event.preventDefault();
+    event.stopPropagation();
+    createOrganization(select);
+  });
+  choices.containerOuter.element.addEventListener("click", (event) => {
+    if (!event.target.closest("[data-create-organization-action]")) return;
+    event.preventDefault();
+    event.stopPropagation();
+    createOrganization(select);
+  });
+}
+
+async function createOrganization(select = null, triggerButton = null) {
+  const choices = select ? choiceInstances.get(select) : null;
+  if (select && !choices) return;
+  if (organizationCreateRequestPending) {
+    return;
+  }
+
+  organizationCreateRequestPending = true;
+  organizationSelects().forEach((organizationSelect) => {
+    choiceInstances.get(organizationSelect)?.disable();
+  });
+  let requestStarted = false;
+  try {
+    const suggestedName = select ? organizationSearchTerms.get(select) || "" : "";
+    const name = window.prompt("Введите название предприятия:", suggestedName);
+    if (name === null) return;
+    if (!name.trim()) {
+      showToast("Введите название предприятия.", true);
+      return;
+    }
+
+    const address = window.prompt(
+      "Введите адрес предприятия (необязательно):",
+      "",
+    );
+    if (address === null) return;
+
+    if (triggerButton) setButtonBusy(triggerButton, true, "Сохранение…");
+    requestStarted = true;
+    const organization = await api("/organizations/create", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: name.trim(),
+        address: address?.trim() || null,
+      }),
+    });
+    if (
+      !organization
+      || organization.id == null
+      || typeof organization.name !== "string"
+      || !(organization.address === null || typeof organization.address === "string")
+    ) {
+      throw new Error("Сервер вернул некорректные данные организации.");
+    }
+
+    const existingIndex = data.organizations.findIndex(
+      (item) => String(item.id) === String(organization.id),
+    );
+    if (existingIndex === -1) data.organizations.push(organization);
+    else data.organizations[existingIndex] = organization;
+    updateOrganizationSelectors(select, organization.id);
+    renderOverview();
+    showToast(select
+      ? `Предприятие «${organization.name}» сохранено и выбрано.`
+      : `Предприятие «${organization.name}» добавлено.`);
+  } catch (error) {
+    if (error.status !== 401) {
+      const message = error instanceof ApiError
+        ? friendlyError(error)
+        : error.message || "Не удалось создать предприятие.";
+      showToast(message, true);
+    }
+  } finally {
+    organizationSelects().forEach((organizationSelect) => {
+      choiceInstances.get(organizationSelect)?.enable();
+    });
+    if (triggerButton && requestStarted) setButtonBusy(triggerButton, false);
+    organizationCreateRequestPending = false;
+  }
+}
+
+function updateOrganizationSelectors(targetSelect, organizationId) {
+  organizationSelects().forEach((select) => {
+    const previousValue = targetSelect && select === targetSelect
+      ? String(organizationId)
+      : select.value;
+    const placeholder = select.options[0]?.textContent || "Выберите организацию";
+    const options = organizationOptions();
+    select.value = options.some(
+      ({ value }) => String(value) === previousValue,
+    ) ? previousValue : "";
+    fillSelect(select, placeholder, options);
+    select.value = Array.from(select.options).some(
+      (option) => option.value === previousValue,
+    ) ? previousValue : "";
+    syncChoices(select);
+    if (targetSelect && select === targetSelect) {
+      const choices = choiceInstances.get(select);
+      if (choices) choices.setChoiceByValue(String(organizationId));
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+  });
+}
+
 function initializeChoices(selects) {
   if (!window.Choices) return;
   selects.forEach((select) => {
@@ -233,7 +411,11 @@ function initializeChoices(selects) {
       itemSelectText: "",
       placeholder: select.classList.contains("placeholder-select"),
       placeholderValue: select.options[0]?.textContent || "",
-      searchEnabled: select.multiple || select.options.length > 8,
+      searchEnabled:
+        isOrganizationSelect(select)
+        || isDistributionSelect(select)
+        || select.multiple
+        || select.options.length > 8,
       searchPlaceholderValue: "Поиск…",
       shouldSort: false,
       removeItemButton: select.multiple,
@@ -241,6 +423,7 @@ function initializeChoices(selects) {
       renderChoiceLimit: -1,
     });
     choiceInstances.set(select, choices);
+    bindOrganizationChoices(select, choices);
   });
 }
 
@@ -1128,6 +1311,7 @@ function resetImport({ keepMessage = false } = {}) {
 function updateImportType(type) {
   resetImport();
   importState.type = type;
+  $("import-add-organization").hidden = type !== "organizations";
   const typeInput = document.querySelector(`input[name="import-type"][value="${type}"]`);
   if (typeInput) typeInput.checked = true;
   const config = IMPORT_CONFIG[type];
@@ -1898,6 +2082,9 @@ function bindEvents() {
   $("import-file").addEventListener("change", (event) => handleImportFile(event.target.files[0]));
   $("import-file-remove").addEventListener("click", () => resetImport());
   $("import-download-report").addEventListener("click", downloadImportReport);
+  $("import-add-organization").addEventListener("click", (event) => {
+    createOrganization(null, event.currentTarget);
+  });
   $("import-form").addEventListener("submit", submitImport);
   bindDropzone();
 

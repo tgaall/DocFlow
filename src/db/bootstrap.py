@@ -51,6 +51,19 @@ async def migrate_legacy_schema(connection: AsyncConnection) -> None:
             'ADD COLUMN "is_archived" BOOLEAN NOT NULL DEFAULT FALSE'
         )
 
+    def get_student_columns(sync_connection) -> set[str]:
+        inspector = inspect(sync_connection)
+        if not inspector.has_table("students"):
+            return set()
+        return {column["name"] for column in inspector.get_columns("students")}
+
+    student_columns = await connection.run_sync(get_student_columns)
+    if student_columns and "is_active" not in student_columns:
+        await connection.exec_driver_sql(
+            'ALTER TABLE "students" '
+            'ADD COLUMN "is_active" BOOLEAN NOT NULL DEFAULT TRUE'
+        )
+
 
 async def init_db() -> None:
     async with get_engine().begin() as connection:

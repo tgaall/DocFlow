@@ -26,7 +26,9 @@ class AssignmentRepository:
             raise ValueError("Practice not found")
         student = await self.session.execute(
             select(Student).where(
-                Student.id == data.student_id, Student.user_id == self.user_id
+                Student.id == data.student_id,
+                Student.user_id == self.user_id,
+                Student.is_active.is_(True),
             )
         )
         student_model = student.scalar_one_or_none()
@@ -60,10 +62,13 @@ class AssignmentRepository:
         result = await self.session.execute(
             select(Assignment)
             .join(Practice, Practice.id == Assignment.practice_id)
+            .join(Student, Student.id == Assignment.student_id)
             .where(
                 Assignment.id == assignment_id,
                 Practice.user_id == self.user_id,
                 Practice.is_archived.is_(False),
+                Student.user_id == self.user_id,
+                Student.is_active.is_(True),
             )
         )
         return result.scalar_one_or_none()
@@ -117,11 +122,14 @@ class AssignmentRepository:
         statement = (
             select(Assignment)
             .join(Practice, Practice.id == Assignment.practice_id)
+            .join(Student, Student.id == Assignment.student_id)
             .where(
                 Assignment.student_id == student_id,
                 Assignment.practice_id == practice_id,
                 Practice.user_id == self.user_id,
                 Practice.is_archived.is_(False),
+                Student.user_id == self.user_id,
+                Student.is_active.is_(True),
             )
         )
         result = await self.session.execute(statement)
@@ -131,10 +139,13 @@ class AssignmentRepository:
         statement = (
             select(Assignment)
             .join(Practice, Practice.id == Assignment.practice_id)
+            .join(Student, Student.id == Assignment.student_id)
             .where(
                 Assignment.practice_id == practice_id,
                 Practice.user_id == self.user_id,
                 Practice.is_archived.is_(False),
+                Student.user_id == self.user_id,
+                Student.is_active.is_(True),
             )
         )
         result = await self.session.execute(statement)
@@ -151,6 +162,7 @@ class AssignmentRepository:
             .where(Practice.user_id == self.user_id, Practice.is_archived.is_(False))
             .where(
                 Student.user_id == self.user_id,
+                Student.is_active.is_(True),
                 Organization.user_id == self.user_id,
                 Group.user_id == self.user_id,
             )
@@ -219,6 +231,7 @@ class AssignmentRepository:
             statement = select(Student).where(
                 Student.group_id == group_id,
                 Student.user_id == self.user_id,
+                Student.is_active.is_(True),
             )
             result = await self.session.execute(statement)
             students = list(result.scalars().all())
@@ -305,6 +318,7 @@ class AssignmentRepository:
             )
             .where(
                 Student.user_id == self.user_id,
+                Student.is_active.is_(True),
                 Group.user_id == self.user_id,
             )
         )

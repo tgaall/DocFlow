@@ -1,6 +1,6 @@
 import re
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.models.domain import Group
@@ -32,6 +32,7 @@ class StudentRepository:
             existing.full_name = full_name
             existing.group_id = group_model.id
             existing.type_of_study = type_of_study
+            existing.is_active = True
             return existing, False
 
         student = StudentModel(
@@ -65,17 +66,34 @@ class StudentRepository:
 
     async def get_students(self, group_id: int | None = None) -> list[StudentModel]:
         stmt = select(StudentModel)
-        stmt = stmt.where(StudentModel.user_id == self.user_id)
+        stmt = stmt.where(
+            StudentModel.user_id == self.user_id,
+            StudentModel.is_active.is_(True),
+        )
         if group_id is not None:
             stmt = stmt.where(StudentModel.group_id == group_id)
         result = await self.session.execute(stmt)
         return list(result.scalars().all())
+
+    async def deactivate_missing_from_group(
+        self, group_name: str, record_books: set[int]
+    ) -> None:
+        """Deactivate only this owner's students missing from the group's import."""
+        group_model = await self._get_or_create_group(group_name)
+        statement = update(StudentModel).where(
+            StudentModel.group_id == group_model.id,
+            StudentModel.user_id == self.user_id,
+        )
+        if record_books:
+            statement = statement.where(StudentModel.record_book.not_in(record_books))
+        await self.session.execute(statement.values(is_active=False))
 
     async def update_grades(self, updates: list[tuple[int, int | None]]) -> list[StudentModel]:
         ids = [student_id for student_id, _ in updates]
         stmt = select(StudentModel).where(
             StudentModel.id.in_(ids),
             StudentModel.user_id == self.user_id,
+            StudentModel.is_active.is_(True),
         )
         students = {
             student.id: student

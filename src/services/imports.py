@@ -417,6 +417,7 @@ async def import_students(
     created = skipped = 0
     records, warnings = _parse_excel(file_bytes)
     try:
+        record_books = {record[3] for record in records}
         for _, full_name, group, record_book, type_of_study in records:
             _, was_created = await repo.get_or_create(
                 full_name, group, record_book, type_of_study=type_of_study
@@ -424,6 +425,7 @@ async def import_students(
             created += int(was_created)
             skipped += int(not was_created)
 
+        await repo.deactivate_missing_from_group(records[0][2], record_books)
         await session.commit()
     except Exception:
         await session.rollback()
@@ -450,7 +452,9 @@ async def import_gradesheet(
 
         result = await session.execute(
             select(Student).where(
-                Student.group_id == group.id, Student.user_id == user_id
+                Student.group_id == group.id,
+                Student.user_id == user_id,
+                Student.is_active.is_(True),
             )
         )
         students = list(result.scalars().all())

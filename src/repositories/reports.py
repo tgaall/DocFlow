@@ -81,6 +81,7 @@ class ReportRepository:
                 Practice.is_archived.is_(False),
                 Group.user_id == self.user_id,
                 Student.user_id == self.user_id,
+                Student.is_active.is_(True),
             )
         )
 
@@ -143,6 +144,7 @@ class ReportRepository:
                 Practice.is_archived.is_(False),
                 Organization.user_id == self.user_id,
                 Student.user_id == self.user_id,
+                Student.is_active.is_(True),
             )
         )
         if practice_ids:

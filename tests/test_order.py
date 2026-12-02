@@ -19,10 +19,148 @@ from src.models.domain import (
 from src.models.auth import User
 from src.repositories.assignments import AssignmentRepository
 from src.repositories.reports import ReportRepository
+from src.repositories.students import StudentRepository
+from src.schemas.assignments import AssignmentCreate
 from src.services.documents import render_order, render_report
 
 
 class OrderGenerationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_inactive_students_are_hidden_from_current_lists_and_exports(self) -> None:
+        from src.routers.documents import download_directions
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            engine = create_async_engine(
+                f"sqlite+aiosqlite:///{Path(temp_dir) / 'inactive-students.db'}"
+            )
+            try:
+                async with engine.begin() as connection:
+                    await connection.run_sync(Base.metadata.create_all)
+                sessions = async_sessionmaker(engine, expire_on_commit=False)
+
+                async with sessions() as session:
+                    group = Group(name="ГР-25", year=2025)
+                    organization = Organization(name="ООО Историческая")
+                    session.add_all([group, organization])
+                    await session.flush()
+                    practice = Practice(
+                        type="Учебная",
+                        start_date=date(2026, 6, 1),
+                        end_date=date(2026, 6, 30),
+                        group_id=group.id,
+                    )
+                    active_student = Student(
+                        full_name="Активный Иван Иванович",
+                        group_id=group.id,
+                        record_book=6001,
+                        is_active=True,
+                    )
+                    inactive_student = Student(
+                        full_name="Исторический Пётр Петрович",
+                        group_id=group.id,
+                        record_book=6002,
+                        is_active=False,
+                    )
+                    session.add_all([practice, active_student, inactive_student])
+                    await session.flush()
+                    historical_assignment = Assignment(
+                        student_id=inactive_student.id,
+                        organization_id=organization.id,
+                        practice_id=practice.id,
+                    )
+                    session.add_all(
+                        [
+                            Assignment(
+                                student_id=active_student.id,
+                                organization_id=organization.id,
+                                practice_id=practice.id,
+                            ),
+                            historical_assignment,
+                        ]
+                    )
+                    await session.commit()
+
+                    students = await StudentRepository(session).get_students(
+                        group_id=group.id
+                    )
+                    assignment_repository = AssignmentRepository(session)
+                    with self.assertRaisesRegex(ValueError, "Student not found"):
+                        await assignment_repository.create_assignment(
+                            AssignmentCreate(
+                                student_id=inactive_student.id,
+                                organization_id=organization.id,
+                                practice_id=practice.id,
+                            )
+                        )
+                    practice_assignments = await assignment_repository.get_by_practice(
+                        practice.id
+                    )
+                    directions = await assignment_repository.get_directions_data(
+                        practice.id
+                    )
+                    order_rows = await assignment_repository.get_order_rows(
+                        practice_ids=[practice.id]
+                    )
+                    group_report = await ReportRepository(
+                        session
+                    ).get_groups_report_data(practice_ids=[practice.id])
+                    company_report = await ReportRepository(
+                        session
+                    ).get_companies_report_data(practice_ids=[practice.id])
+                    direction_response = await download_directions(
+                        practice.id,
+                        session,
+                        user=User(
+                            user_id=None,
+                            username="test",
+                            hashed_password="hash",
+                        ),
+                    )
+                    persisted_assignment = await session.get(
+                        Assignment, historical_assignment.id
+                    )
+
+                self.assertEqual(
+                    [student.id for student in students], [active_student.id]
+                )
+                self.assertEqual(
+                    [assignment.student_id for assignment in practice_assignments],
+                    [active_student.id],
+                )
+                self.assertEqual(
+                    [row["student_full_name"] for row in directions],
+                    [active_student.full_name],
+                )
+                self.assertEqual(
+                    [row["full_name"] for row in order_rows],
+                    [active_student.full_name],
+                )
+                self.assertEqual(group_report[0]["count_stud"], 1)
+                self.assertEqual(company_report[0]["count"], 1)
+                self.assertIsNotNone(persisted_assignment)
+                self.assertEqual(persisted_assignment.student_id, inactive_student.id)
+
+                direction_document = Document(BytesIO(direction_response.body))
+                direction_text = "\n".join(
+                    cell.text
+                    for table in direction_document.tables
+                    for row in table.rows
+                    for cell in row.cells
+                )
+                self.assertIn(active_student.full_name, direction_text)
+                self.assertNotIn(inactive_student.full_name, direction_text)
+
+                order_document = Document(BytesIO(render_order(order_rows)))
+                order_text = "\n".join(
+                    cell.text
+                    for table in order_document.tables
+                    for row in table.rows
+                    for cell in row.cells
+                )
+                self.assertIn(active_student.full_name, order_text)
+                self.assertNotIn(inactive_student.full_name, order_text)
+            finally:
+                await engine.dispose()
+
     async def test_report_includes_grade_counts_companies_and_supervisors(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             engine = create_async_engine(

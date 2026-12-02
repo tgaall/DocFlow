@@ -32,6 +32,9 @@ class Student(Base):
     record_book: Mapped[int] = mapped_column(Integer)
     type_of_study: Mapped[str | None]  ### Форма обучения: контракт / бюджет
     grade: Mapped[int] = mapped_column(Integer, nullable=True)
+    is_active: Mapped[bool] = mapped_column(
+        Boolean, default=True, server_default="true", nullable=False
+    )
     group: Mapped["Group"] = relationship(back_populates="students")
 
 

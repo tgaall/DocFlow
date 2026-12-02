@@ -7,12 +7,12 @@ from unittest.mock import AsyncMock, patch
 
 from fastapi import HTTPException, UploadFile
 from openpyxl import Workbook
-from sqlalchemy import inspect
+from sqlalchemy import inspect, select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from src.db.base import Base
 from src.db.bootstrap import migrate_legacy_schema
-from src.models.domain import Practice
+from src.models.domain import Assignment, Group, Organization, Practice, Student
 from src.models.auth import User
 from src.repositories.students import GroupRepository, StudentRepository
 from src.routers.imports import import_gradesheet_endpoint
@@ -32,6 +32,7 @@ def make_student_workbook(
     group: str = "БПО09и-25-03",
     include_direction: bool = True,
     first_direction: str = "бюджет",
+    students: tuple[tuple[str, str, int], ...] | None = None,
 ) -> bytes:
     workbook = Workbook()
     sheet = workbook.active
@@ -42,15 +43,17 @@ def make_student_workbook(
     headers.append("Номер зачетки")
     for column, value in enumerate(headers, start=1):
         sheet.cell(row=5, column=column, value=value)
-    first_row = [1, "Иванов Иван Иванович"]
-    second_row = [2, "Петров Петр Петрович"]
-    if include_direction:
-        first_row.append(first_direction)
-        second_row.append("платное")
-    first_row.append(251758)
-    second_row.append(251762)
-    sheet.append(first_row)
-    sheet.append(second_row)
+    if students is None:
+        students = (
+            ("Иванов Иван Иванович", first_direction, 251758),
+            ("Петров Петр Петрович", "платное", 251762),
+        )
+    for index, (full_name, direction, record_book) in enumerate(students, start=1):
+        row = [index, full_name]
+        if include_direction:
+            row.append(direction)
+        row.append(record_book)
+        sheet.append(row)
 
     buffer = io.BytesIO()
     workbook.save(buffer)
@@ -329,6 +332,33 @@ class GradesheetEndpointTests(unittest.IsolatedAsyncioTestCase):
 
 
 class ImportDatabaseTests(unittest.IsolatedAsyncioTestCase):
+    async def test_student_import_migration_defaults_existing_rows_to_active(self) -> None:
+        engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+        try:
+            async with engine.begin() as connection:
+                await connection.exec_driver_sql(
+                    "CREATE TABLE students (id INTEGER PRIMARY KEY, full_name VARCHAR(255))"
+                )
+                await connection.exec_driver_sql(
+                    "INSERT INTO students (id, full_name) VALUES (1, 'Существующий студент')"
+                )
+
+                await migrate_legacy_schema(connection)
+                columns = await connection.run_sync(
+                    lambda sync_connection: {
+                        column["name"]
+                        for column in inspect(sync_connection).get_columns("students")
+                    }
+                )
+                is_active = await connection.exec_driver_sql(
+                    "SELECT is_active FROM students WHERE id = 1"
+                )
+
+            self.assertIn("is_active", columns)
+            self.assertTrue(is_active.scalar_one())
+        finally:
+            await engine.dispose()
+
     async def test_legacy_organization_address_column_is_renamed(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             database_path = Path(temp_dir) / "legacy.db"
@@ -364,6 +394,167 @@ class ImportDatabaseTests(unittest.IsolatedAsyncioTestCase):
             finally:
                 await engine.dispose()
 
+
+class StudentRosterImportTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self) -> None:
+        self.engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+        async with self.engine.begin() as connection:
+            await connection.run_sync(Base.metadata.create_all)
+        self.sessions = async_sessionmaker(self.engine, expire_on_commit=False)
+        async with self.sessions() as session:
+            user = User(username="roster-owner", hashed_password="hash")
+            session.add(user)
+            await session.flush()
+            self.user_id = user.user_id
+            await session.commit()
+
+    async def asyncTearDown(self) -> None:
+        await self.engine.dispose()
+
+    async def import_roster(
+        self,
+        group: str = "БПО09и-25-03",
+        students: tuple[tuple[str, str, int], ...] | None = None,
+    ) -> ImportResult:
+        async with self.sessions() as session:
+            return await import_students(
+                session,
+                make_student_workbook(group=group, students=students),
+                self.user_id,
+            )
+
+    async def get_students(self) -> list[Student]:
+        async with self.sessions() as session:
+            result = await session.execute(
+                select(Student).where(Student.user_id == self.user_id)
+            )
+            return list(result.scalars().all())
+
+    async def test_reimport_replaces_roster_and_updates_present_students(self) -> None:
+        await self.import_roster()
+
+        result = await self.import_roster(
+            students=(
+                ("Иванов Иван Иванович Обновлённый", "договор", 251758),
+                ("Сидоров Сидр Сидорович", "бюджет", 251763),
+            )
+        )
+
+        students = {student.record_book: student for student in await self.get_students()}
+        self.assertEqual((result.created, result.skipped), (1, 1))
+        self.assertEqual(set(students), {251758, 251762, 251763})
+        self.assertTrue(students[251758].is_active)
+        self.assertEqual(students[251758].full_name, "Иванов Иван Иванович Обновлённый")
+        self.assertEqual(students[251758].type_of_study, "договор")
+        self.assertFalse(students[251762].is_active)
+        self.assertTrue(students[251763].is_active)
+        async with self.sessions() as session:
+            active_students = await StudentRepository(
+                session, user_id=self.user_id
+            ).get_students()
+        self.assertEqual(
+            {student.record_book for student in active_students}, {251758, 251763}
+        )
+
+    async def test_deactivation_preserves_student_and_historical_assignment(self) -> None:
+        await self.import_roster()
+        async with self.sessions() as session:
+            student = (
+                await session.execute(
+                    select(Student).where(Student.record_book == 251762)
+                )
+            ).scalar_one()
+            group = await session.get(Group, student.group_id)
+            organization = Organization(name="ООО Историческая", user_id=self.user_id)
+            practice = Practice(
+                type="Учебная",
+                start_date=date(2026, 6, 1),
+                end_date=date(2026, 6, 30),
+                group_id=group.id,
+                user_id=self.user_id,
+            )
+            session.add_all([organization, practice])
+            await session.flush()
+            assignment = Assignment(
+                student_id=student.id,
+                organization_id=organization.id,
+                practice_id=practice.id,
+            )
+            session.add(assignment)
+            await session.flush()
+            student_id, assignment_id = student.id, assignment.id
+            await session.commit()
+
+        await self.import_roster(
+            students=(("Иванов Иван Иванович", "бюджет", 251758),)
+        )
+
+        async with self.sessions() as session:
+            student = await session.get(Student, student_id)
+            assignment = await session.get(Assignment, assignment_id)
+            self.assertIsNotNone(student)
+            self.assertFalse(student.is_active)
+            self.assertIsNotNone(assignment)
+            self.assertEqual(assignment.student_id, student_id)
+
+    async def test_student_is_reactivated_when_returning_to_roster(self) -> None:
+        await self.import_roster()
+        await self.import_roster(
+            students=(("Иванов Иван Иванович", "бюджет", 251758),)
+        )
+        students = {student.record_book: student for student in await self.get_students()}
+        self.assertFalse(students[251762].is_active)
+
+        await self.import_roster()
+
+        students = {student.record_book: student for student in await self.get_students()}
+        self.assertTrue(students[251758].is_active)
+        self.assertTrue(students[251762].is_active)
+
+    async def test_import_does_not_deactivate_students_from_another_group(self) -> None:
+        await self.import_roster()
+        await self.import_roster(
+            group="БПО09и-25-04",
+            students=(
+                ("Другой Студент", "бюджет", 251764),
+                ("Ещё Один Студент", "платное", 251765),
+            ),
+        )
+        await self.import_roster(
+            group="БПО09и-25-04",
+            students=(("Другой Студент", "бюджет", 251764),),
+        )
+
+        students = {student.record_book: student for student in await self.get_students()}
+        self.assertTrue(students[251758].is_active)
+        self.assertTrue(students[251762].is_active)
+        self.assertTrue(students[251764].is_active)
+        self.assertFalse(students[251765].is_active)
+
+    async def test_failed_import_rolls_back_roster_and_student_updates(self) -> None:
+        await self.import_roster()
+        with patch.object(
+            StudentRepository,
+            "deactivate_missing_from_group",
+            new=AsyncMock(side_effect=RuntimeError("simulated import failure")),
+        ):
+            async with self.sessions() as session:
+                with self.assertRaisesRegex(RuntimeError, "simulated import failure"):
+                    await import_students(
+                        session,
+                        make_student_workbook(
+                            students=(("Новое Имя", "договор", 251758),)
+                        ),
+                        self.user_id,
+                    )
+
+        students = {student.record_book: student for student in await self.get_students()}
+        self.assertEqual(set(students), {251758, 251762})
+        self.assertEqual(students[251758].full_name, "Иванов Иван Иванович")
+        self.assertTrue(all(student.is_active for student in students.values()))
+
+
+class ImportWorkflowRegressionTests(unittest.IsolatedAsyncioTestCase):
     async def test_student_and_organization_imports_are_idempotent(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             database_path = Path(temp_dir) / "test.db"
