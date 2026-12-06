@@ -161,15 +161,30 @@ class AssignmentRepository:
         return list(result.scalars().all())
 
     async def get_directions_data(self, practice_id: int) -> list[dict]:
+        assignment_supervisor = aliased(Supervisor)
+        practice_supervisor = aliased(Supervisor)
         statement = (
-            select(Student, Assignment, Organization, Practice, Group, Supervisor)
+            select(
+                Student,
+                Assignment,
+                Organization,
+                Practice,
+                Group,
+                assignment_supervisor,
+                practice_supervisor,
+            )
             .join(Assignment, Assignment.student_id == Student.id)
             .join(Organization, Organization.id == Assignment.organization_id)
             .join(Practice, Practice.id == Assignment.practice_id)
             .outerjoin(
-                Supervisor,
-                (Supervisor.id == Practice.supervisor_id)
-                & (Supervisor.user_id == self.user_id),
+                assignment_supervisor,
+                (assignment_supervisor.id == Assignment.supervisor_id)
+                & (assignment_supervisor.user_id == self.user_id),
+            )
+            .outerjoin(
+                practice_supervisor,
+                (practice_supervisor.id == Practice.supervisor_id)
+                & (practice_supervisor.user_id == self.user_id),
             )
             .join(Group, Group.id == Student.group_id)
             .where(Practice.id == practice_id)
@@ -192,8 +207,10 @@ class AssignmentRepository:
             organization,
             practice,
             group,
-            supervisor,
+            assignment_sup,
+            practice_sup,
         ) in result.all():
+            supervisor = assignment_sup or practice_sup
             student_course = max(
                 1,
                 today.year - group.year + int(today.month >= 9),

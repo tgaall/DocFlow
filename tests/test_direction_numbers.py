@@ -68,7 +68,6 @@ class DirectionNumbersTests(unittest.IsolatedAsyncioTestCase):
                 start_date=date(2026, 6, 1),
                 end_date=date(2026, 6, 30),
                 group_id=group.id,
-                supervisor_id=supervisor.id,
             )
             practice_b = Practice(
                 type="Производственная",
@@ -105,11 +104,13 @@ class DirectionNumbersTests(unittest.IsolatedAsyncioTestCase):
                         student_id=contract_student.id,
                         organization_id=organization.id,
                         practice_id=practice_a.id,
+                        supervisor_id=supervisor.id,
                     ),
                     Assignment(
                         student_id=budget_student_a.id,
                         organization_id=organization.id,
                         practice_id=practice_a.id,
+                        supervisor_id=supervisor.id,
                     ),
                     Assignment(
                         student_id=budget_student_b.id,
