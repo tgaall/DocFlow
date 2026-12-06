@@ -12,6 +12,10 @@ class DirectionContext(BaseModel):
     practice_end_date: str
     organization_name: str
     organization_address: str | None = None
+    supervisor: str = ""
+    dir_num: str = ""
+    sup_shortname: str = ""
+    student_shortname: str = ""
 
 
 class TemplateStatus(BaseModel):

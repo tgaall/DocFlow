@@ -68,6 +68,15 @@ class TemplateEndpointTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(status.enabled)
         self.assertEqual(status.filename, "template.docx")
 
+    async def test_upload_accepts_direction_supervisor_placeholder(self) -> None:
+        content = make_docx("Руководитель практики: {{ supervisor }}")
+        async with self.session_factory() as session:
+            status = await upload_template(
+                "direction", upload_file(content), session, self.user
+            )
+
+        self.assertTrue(status.enabled)
+
     async def test_upload_rejects_unknown_placeholders(self) -> None:
         content = make_docx("Приказ {{ unknown_variable }}")
         async with self.session_factory() as session:

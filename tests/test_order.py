@@ -21,7 +21,7 @@ from src.repositories.assignments import AssignmentRepository
 from src.repositories.reports import ReportRepository
 from src.repositories.students import StudentRepository
 from src.schemas.assignments import AssignmentCreate
-from src.services.documents import render_order, render_report
+from src.services.documents import render_direction, render_order, render_report
 
 
 class OrderGenerationTests(unittest.IsolatedAsyncioTestCase):
@@ -130,6 +130,7 @@ class OrderGenerationTests(unittest.IsolatedAsyncioTestCase):
                     [row["student_full_name"] for row in directions],
                     [active_student.full_name],
                 )
+                self.assertEqual(directions[0]["supervisor"], "")
                 self.assertEqual(
                     [row["full_name"] for row in order_rows],
                     [active_student.full_name],
@@ -439,7 +440,10 @@ class OrderGenerationTests(unittest.IsolatedAsyncioTestCase):
                 async with sessions() as session:
                     group = Group(name="ГР-25", year=2025)
                     organization = Organization(name="ООО Ромашка", address="г. Уфа")
-                    session.add_all([group, organization])
+                    practice_supervisor = Supervisor(
+                        full_name="Иванов Иван Иванович", position="преподаватель"
+                    )
+                    session.add_all([group, organization, practice_supervisor])
                     await session.flush()
                     students = [
                         Student(
@@ -458,6 +462,7 @@ class OrderGenerationTests(unittest.IsolatedAsyncioTestCase):
                         start_date=date(2026, 6, 1),
                         end_date=date(2026, 6, 30),
                         group_id=group.id,
+                        supervisor_id=practice_supervisor.id,
                     )
                     other_practice = Practice(
                         type="Производственная",
@@ -495,6 +500,9 @@ class OrderGenerationTests(unittest.IsolatedAsyncioTestCase):
 
                 self.assertEqual(len(directions), 2)
                 self.assertEqual(directions[0]["group_name"], "ГР-25")
+                self.assertEqual(
+                    directions[0]["supervisor"], practice_supervisor.full_name
+                )
                 self.assertEqual(directions[0]["practice_start_date"], "01.06.2026")
                 self.assertEqual(directions[0]["practice_end_date"], "30.06.2026")
                 self.assertEqual(
@@ -515,6 +523,22 @@ class OrderGenerationTests(unittest.IsolatedAsyncioTestCase):
                 )
                 self.assertIn("Иванов Иван Иванович", document_text)
                 self.assertIn("Петров Петр Петрович", document_text)
+
+                custom_template = Document()
+                custom_template.add_paragraph("Руководитель: {{ supervisor }}")
+                template_buffer = BytesIO()
+                custom_template.save(template_buffer)
+                rendered = Document(
+                    BytesIO(
+                        render_direction(
+                            directions[0], template_bytes=template_buffer.getvalue()
+                        )
+                    )
+                )
+                self.assertEqual(
+                    rendered.paragraphs[0].text,
+                    f"Руководитель: {practice_supervisor.full_name}",
+                )
                 self.assertEqual(
                     len(document._element.body.xpath(".//w:br[@w:type='page']")),
                     1,

@@ -15,6 +15,15 @@ from src.models.domain import (
 from src.schemas.assignments import AssignmentCreate, AssignmentUpdate
 
 
+def short_name(full_name: str) -> str:
+    """'Иванов Иван Иванович' -> 'Иванов И.И.'"""
+    parts = full_name.split()
+    if len(parts) < 2:
+        return full_name
+    initials = "".join(f"{part[0]}." for part in parts[1:] if part)
+    return f"{parts[0]} {initials}"
+
+
 class AssignmentRepository:
     def __init__(self, session: AsyncSession, user_id: int | None = None) -> None:
         self.session = session
@@ -151,12 +160,17 @@ class AssignmentRepository:
         result = await self.session.execute(statement)
         return list(result.scalars().all())
 
-    async def get_directions_data(self, practice_id: int) -> list[dict[str, str]]:
+    async def get_directions_data(self, practice_id: int) -> list[dict]:
         statement = (
-            select(Student, Assignment, Organization, Practice, Group)
+            select(Student, Assignment, Organization, Practice, Group, Supervisor)
             .join(Assignment, Assignment.student_id == Student.id)
             .join(Organization, Organization.id == Assignment.organization_id)
             .join(Practice, Practice.id == Assignment.practice_id)
+            .outerjoin(
+                Supervisor,
+                (Supervisor.id == Practice.supervisor_id)
+                & (Supervisor.user_id == self.user_id),
+            )
             .join(Group, Group.id == Student.group_id)
             .where(Practice.id == practice_id)
             .where(Practice.user_id == self.user_id, Practice.is_archived.is_(False))
@@ -172,15 +186,25 @@ class AssignmentRepository:
 
         directions: list[dict[str, str]] = []
         today = date.today()
-        for student, assignment, organization, practice, group in result.all():
+        for (
+            student,
+            assignment,
+            organization,
+            practice,
+            group,
+            supervisor,
+        ) in result.all():
             student_course = max(
                 1,
                 today.year - group.year + int(today.month >= 9),
             )
             directions.append(
                 {
+                    "assignment_id": assignment.id,
+                    "dir_num": "",
                     "course": str(student_course),
                     "student_full_name": student.full_name,
+                    "student_shortname": short_name(student.full_name),
                     "group_name": group.name,
                     "practice_type": practice.type,
                     "organization_name": organization.name,
@@ -190,6 +214,10 @@ class AssignmentRepository:
                     "practice_start_date": practice.start_date.strftime("%d.%m.%Y"),
                     "practice_end_date": practice.end_date.strftime("%d.%m.%Y"),
                     "student_course": str(student_course),
+                    "supervisor": supervisor.full_name if supervisor else "",
+                    "sup_shortname": (
+                        short_name(supervisor.full_name) if supervisor else ""
+                    ),
                 }
             )
 
@@ -271,7 +299,7 @@ class AssignmentRepository:
         practice_ids: list[int] | None = None,
         practice_type: str | None = None,
         groups: list[str] | None = None,
-    ) -> list[dict[str, str]]:
+    ) -> list[dict]:
         owned_practice = aliased(Practice)
         statement = (
             select(Student, Assignment, Organization, Practice, Supervisor, Group)
@@ -330,7 +358,7 @@ class AssignmentRepository:
             statement = statement.where(Group.name.in_(groups))
         result = await self.session.execute(statement)
 
-        rows: list[dict[str, str]] = []
+        rows: list[dict] = []
         for (
             student,
             assignment,
@@ -349,6 +377,8 @@ class AssignmentRepository:
 
             rows.append(
                 {
+                    "assignment_id": assignment.id if assignment else None,
+                    "student_id": student.id,
                     "full_name": student.full_name,
                     "group": group.name,
                     "org_display": organization_display,

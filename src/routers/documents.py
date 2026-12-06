@@ -48,16 +48,37 @@ async def render_direction_test(context: DirectionContext) -> Response:
 async def download_directions(
     practice_id: int,
     session: AsyncSession = Depends(get_async_session),
+    practice_ids: Annotated[list[int] | None, Query()] = None,
+    practice_type: str | None = None,
+    groups: Annotated[list[str] | None, Query()] = None,
     user: User = Depends(get_current_user),
 ) -> Response:
-    directions = await AssignmentRepository(
-        session, user_id=user.user_id
-    ).get_directions_data(practice_id)
+    repository = AssignmentRepository(session, user_id=user.user_id)
+    directions = await repository.get_directions_data(practice_id)
     if not directions:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Нет назначенных студентов по практике",
         )
+
+    order_rows = await repository.get_order_rows(
+        practice_ids=practice_ids,
+        practice_type=practice_type,
+        groups=groups,
+    )
+    order_numbers = {
+        row["assignment_id"]: str(position)
+        for position, row in enumerate(order_rows, start=1)
+        if row["assignment_id"] is not None
+    }
+    for direction in directions:
+        direction["dir_num"] = order_numbers.get(direction["assignment_id"], "")
+    directions.sort(
+        key=lambda direction: (
+            not direction["dir_num"],
+            int(direction["dir_num"] or 0),
+        )
+    )
 
     template_bytes = await TemplateRepository(
         session, user_id=user.user_id
