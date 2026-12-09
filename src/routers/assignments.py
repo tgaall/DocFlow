@@ -81,6 +81,7 @@ async def mass_create_assignments(
             supervisor_id=mass_data.supervisor_id,
             type_of_study=mass_data.type_of_study,
             payment_type=mass_data.payment_type,
+            practice_form=mass_data.practice_form,
         )
     except Exception as exc:
         if isinstance(exc, ValueError):

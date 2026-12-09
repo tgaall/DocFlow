@@ -320,7 +320,9 @@ class OrderGenerationTests(unittest.IsolatedAsyncioTestCase):
             finally:
                 await engine.dispose()
 
-    async def test_order_groups_budget_students_before_contract_students(self) -> None:
+    async def test_order_splits_students_into_three_tables_with_continuous_numbers(
+        self,
+    ) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             database_path = Path(temp_dir) / "order.db"
             engine = create_async_engine(f"sqlite+aiosqlite:///{database_path}")
@@ -353,6 +355,7 @@ class OrderGenerationTests(unittest.IsolatedAsyncioTestCase):
                             full_name="Сидорова Анна Сергеевна",
                             group_id=groups[1].id,
                             record_book=1003,
+                            type_of_study="целевое",
                         ),
                     ]
                     organizations = [
@@ -373,11 +376,19 @@ class OrderGenerationTests(unittest.IsolatedAsyncioTestCase):
                                 student_id=students[0].id,
                                 organization_id=organizations[0].id,
                                 practice_id=practice.id,
+                                practice_form="Выездная",
                             ),
                             Assignment(
                                 student_id=students[1].id,
                                 organization_id=organizations[1].id,
                                 practice_id=practice.id,
+                                practice_form="Стационарная",
+                            ),
+                            Assignment(
+                                student_id=students[2].id,
+                                organization_id=organizations[0].id,
+                                practice_id=practice.id,
+                                practice_form="Стационарная",
                             ),
                         ]
                     )
@@ -395,7 +406,11 @@ class OrderGenerationTests(unittest.IsolatedAsyncioTestCase):
 
                 self.assertEqual(
                     [row["full_name"] for row in rows],
-                    [students[1].full_name, students[0].full_name],
+                    [students[1].full_name, students[0].full_name, students[2].full_name],
+                )
+                self.assertEqual(
+                    [row["type_of_study"] for row in rows],
+                    ["Бюджет", "контракт", "целевое"],
                 )
                 self.assertEqual(rows[0]["org_display"], "АО Пример")
                 self.assertEqual(rows[0]["practice_type"], "Учебная")
@@ -405,24 +420,19 @@ class OrderGenerationTests(unittest.IsolatedAsyncioTestCase):
                 )
                 self.assertEqual(rows[0]["start_date"], "01.06.2026")
                 self.assertEqual(rows[1]["org_display"], "ООО Ромашка, г. Уфа")
-                self.assertEqual(rows[0]["practice_form"], "Бюджет")
-                self.assertEqual(rows[1]["practice_form"], "контракт")
+                self.assertEqual(rows[0]["practice_form"], "Стационарная")
+                self.assertEqual(rows[1]["practice_form"], "Выездная")
 
-                document_bytes = render_order(rows)
-                output = Path(temp_dir) / "generated-order.docx"
-                output.write_bytes(document_bytes)
-                document = Document(output)
-                table = document.tables[0]
-                generated_names = [
-                    table.cell(i, 1).text for i in range(1, len(table.rows))
-                ]
-                self.assertEqual(
-                    generated_names,
-                    [students[1].full_name, students[0].full_name],
-                )
-                self.assertEqual(table.cell(1, 0).text, "1")
-                self.assertEqual(table.cell(2, 0).text, "2")
-                self.assertEqual(table.cell(1, 2).text, "АО Пример")
+                document = Document(BytesIO(render_order(rows)))
+                self.assertEqual(len(document.tables), 3)
+                budget_table, target_table, paid_table = document.tables
+                self.assertEqual(budget_table.cell(1, 1).text, students[1].full_name)
+                self.assertEqual(target_table.cell(1, 1).text, students[2].full_name)
+                self.assertEqual(paid_table.cell(1, 1).text, students[0].full_name)
+                self.assertEqual(budget_table.cell(1, 0).text, "1")
+                self.assertEqual(target_table.cell(1, 0).text, "2")
+                self.assertEqual(paid_table.cell(1, 0).text, "3")
+                self.assertEqual(budget_table.cell(1, 2).text, "АО Пример")
             finally:
                 await engine.dispose()
 
@@ -654,6 +664,7 @@ class OrderGenerationTests(unittest.IsolatedAsyncioTestCase):
                         full_name="Тест Тест Тестович",
                         group_id=group.id,
                         record_book=2001,
+                        type_of_study="бюджет",
                     )
                     practice = Practice(
                         type="Учебная",

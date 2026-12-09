@@ -32,7 +32,13 @@ ALLOWED_TEMPLATE_VARIABLES = {
         "student_shortname",
         "loop",
     },
-    "order": {"rows", "loop"},
+    "order": {
+        "rows",
+        "budget_rows",
+        "target_rows",
+        "paid_rows",
+        "loop",
+    },
     "report": {"groups", "companies", "supervissors", "loop"},
 }
 
@@ -97,11 +103,34 @@ def render_directions(
     return buffer.getvalue()
 
 
-def render_order(
-    rows: list[dict[str, str]], template_bytes: bytes | None = None
-) -> bytes:
+def _group_order_rows(rows: list[dict]) -> dict[str, list[dict]]:
+    grouped_rows = {
+        "budget_rows": [],
+        "target_rows": [],
+        "paid_rows": [],
+    }
+    for row in rows:
+        study_type = str(row.get("type_of_study") or "").strip().lower()
+        if study_type.startswith("бюджет"):
+            group_name = "budget_rows"
+        elif study_type.startswith("целев"):
+            group_name = "target_rows"
+        else:
+            group_name = "paid_rows"
+        grouped_rows[group_name].append(dict(row))
+
+    number = 1
+    for group_rows in grouped_rows.values():
+        for row in group_rows:
+            row["number"] = number
+            number += 1
+
+    return grouped_rows
+
+
+def render_order(rows: list[dict], template_bytes: bytes | None = None) -> bytes:
     doc = _open_template(DOC_TYPE_TEMPLATES["order"], template_bytes)
-    doc.render({"rows": rows})
+    doc.render({"rows": rows, **_group_order_rows(rows)})
 
     buffer = BytesIO()
     doc.save(buffer)

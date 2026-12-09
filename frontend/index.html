@@ -13,12 +13,12 @@
     />
     <link rel="stylesheet" href="./vendor/choices.min.css" />
     <link rel="stylesheet" href="./vendor/flatpickr.min.css" />
-    <link rel="stylesheet" href="./style.css?v=13" />
+    <link rel="stylesheet" href="./style.css?v=15" />
     <script src="./vendor/xlsx.full.min.js" defer></script>
     <script src="./vendor/choices.min.js" defer></script>
     <script src="./vendor/flatpickr.min.js" defer></script>
     <script src="./vendor/flatpickr.ru.js" defer></script>
-    <script src="./app.js?v=26" defer></script>
+    <script src="./app.js?v=28" defer></script>
   </head>
   <body>
     <svg class="svg-sprite" aria-hidden="true">
@@ -289,6 +289,7 @@
                 <div class="compact-field"><label for="distribution-bulk-organization">Организация для всех</label><select id="distribution-bulk-organization" class="assignment-placeholder"><option value="">Не менять</option></select></div>
                 <div class="compact-field"><label for="distribution-bulk-supervisor">Руководитель</label><select id="distribution-bulk-supervisor" class="assignment-placeholder"><option value="">Не менять</option></select></div>
                 <div class="compact-field"><label for="distribution-bulk-payment-type">Тип оплаты</label><select id="distribution-bulk-payment-type" class="assignment-placeholder"><option value="">Не менять</option><option value="С оплатой">С оплатой</option><option value="Без оплаты">Без оплаты</option></select></div>
+                <div class="compact-field"><label for="distribution-bulk-practice-form">Форма практики</label><select id="distribution-bulk-practice-form" class="assignment-placeholder"><option value="">Не менять</option><option value="Стационарная">Стационарная</option><option value="Выездная">Выездная</option></select></div>
                 <button type="button" id="distribution-bulk-apply" class="button secondary bulk-apply">Применить ко всем</button>
               </div>
             </section>
@@ -371,7 +372,7 @@
               <div id="document-multiple-practices" class="field document-practice-field" hidden>
                 <label for="document-practices">Практики</label>
                 <select id="document-practices" name="practice_ids" multiple></select>
-                <p class="field-hint">Выберите несколько практик или пункт «Все практики».</p>
+                <p class="field-hint">Выберите одну или несколько практик.</p>
               </div>
               <p id="document-message" class="inline-message" role="status" hidden></p>
               <div class="form-actions document-actions">

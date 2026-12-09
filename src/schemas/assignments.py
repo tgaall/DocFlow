@@ -10,6 +10,7 @@ class AssignmentBase(BaseModel):
     supervisor_id: Optional[int] = None
     type_of_study: Optional[str] = None
     payment_type: Optional[str] = None
+    practice_form: Optional[str] = None
     grade: Optional[str] = None
 
 
@@ -24,6 +25,7 @@ class AssignmentUpdate(BaseModel):
     supervisor_id: Optional[int] = None
     type_of_study: Optional[str] = None
     payment_type: Optional[str] = None
+    practice_form: Optional[str] = None
     grade: Optional[str] = None
 
 
@@ -46,3 +48,4 @@ class MassAssignmentCreate(BaseModel):
     supervisor_id: Optional[int] = None
     type_of_study: Optional[str] = None
     payment_type: Optional[str] = None
+    practice_form: Optional[str] = None

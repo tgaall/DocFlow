@@ -10,8 +10,8 @@ const data = {
 };
 
 const ROUTES = new Set(["overview", "imports", "practice", "assignments", "review", "documents", "templates"]);
-const SELECT_ALL_PRACTICES_VALUE = "__select_all_practices__";
 const PAYMENT_TYPE_OPTIONS = ["С оплатой", "Без оплаты"];
+const PRACTICE_FORM_OPTIONS = ["Стационарная", "Выездная"];
 const GRADE_OPTIONS = [
   { label: "не выставлена", value: "" },
   { label: "5 (отлично)", value: "5" },
@@ -592,15 +592,12 @@ function updatePracticeSelectors() {
 
   const multiple = $("document-practices");
   const selected = new Set(Array.from(multiple.selectedOptions).map((option) => option.value));
-  multiple.replaceChildren(new Option("Все практики", SELECT_ALL_PRACTICES_VALUE));
+  multiple.replaceChildren();
   practices.forEach(({ label, value }) => {
     const option = new Option(label, value);
     option.selected = selected.has(String(value));
     multiple.add(option);
   });
-  const allOption = multiple.options[0];
-  allOption.selected = selected.has(SELECT_ALL_PRACTICES_VALUE) || multiple.selectedOptions.length === 0;
-  multiple.dataset.allSelected = String(allOption.selected);
   syncChoices(multiple);
 
   fillSelect($("distribution-group"), "Выберите группу", groupOptions());
@@ -610,6 +607,7 @@ function updatePracticeSelectors() {
   fillSelect($("distribution-bulk-organization"), "Не менять", organizationOptions());
   fillSelect($("distribution-bulk-supervisor"), "Не менять", supervisorOptions());
   fillSelect($("distribution-bulk-payment-type"), "Не менять", stringOptions(PAYMENT_TYPE_OPTIONS));
+  fillSelect($("distribution-bulk-practice-form"), "Не менять", stringOptions(PRACTICE_FORM_OPTIONS));
   updateDocumentPracticeControl();
 }
 
@@ -909,12 +907,10 @@ function renderDistributionTable(students, assignmentsByStudent) {
     nameCell.scope = "row";
     nameCell.textContent = student.full_name;
     row.append(nameCell);
-    const formCell = document.createElement("td");
-    formCell.textContent = student.type_of_study || "—";
     row.append(
       createSelectCell("organization_id", "Выберите организацию", organizationOptions(), assignment ? String(assignment.organization_id) : ""),
       createSelectCell("supervisor_id", "Без руководителя", supervisorOptions(), assignment?.supervisor_id ? String(assignment.supervisor_id) : ""),
-      formCell,
+      createSelectCell("practice_form", "Выберите форму", stringOptions(PRACTICE_FORM_OPTIONS), assignment?.practice_form || ""),
       createSelectCell("payment_type", "Выберите оплату", stringOptions(PAYMENT_TYPE_OPTIONS), assignment?.payment_type || ""),
     );
     const statusCell = document.createElement("td");
@@ -1040,8 +1036,9 @@ function refreshDistributionSafely() {
 }
 
 function applyBulkToAllRows() {
-  const fields = ["organization_id", "supervisor_id", "payment_type"];
-  const bulkValues = Object.fromEntries(fields.map((field) => [field, $(`distribution-bulk-${field === "organization_id" ? "organization" : field === "supervisor_id" ? "supervisor" : "payment-type"}`).value]));
+  const fields = ["organization_id", "supervisor_id", "payment_type", "practice_form"];
+  const bulkFieldIds = { organization_id: "organization", supervisor_id: "supervisor", payment_type: "payment-type", practice_form: "practice-form" };
+  const bulkValues = Object.fromEntries(fields.map((field) => [field, $(`distribution-bulk-${bulkFieldIds[field]}`).value]));
   document.querySelectorAll("#distribution-body tr").forEach((row) => {
     fields.forEach((field) => {
       const value = bulkValues[field];
@@ -1068,7 +1065,7 @@ function distributionRowPayload(row, practiceId) {
   };
   const supervisorId = readValue("supervisor_id");
   if (supervisorId) payload.supervisor_id = Number(supervisorId);
-  ["payment_type"].forEach((field) => {
+  ["payment_type", "practice_form"].forEach((field) => {
     const value = readValue(field);
     if (value) payload[field] = value;
   });
@@ -1731,44 +1728,8 @@ function updateDocumentPracticeControl() {
   $("document-single-practice").hidden = !single;
   $("document-multiple-practices").hidden = single;
   $("document-practice").required = single;
-  if (!single && multiple.selectedOptions.length === 0) {
-    multiple.options[0].selected = true;
-  }
-  multiple.dataset.allSelected = String(multiple.options[0]?.selected ?? false);
+  multiple.required = !single;
   syncChoices(multiple);
-}
-
-function handleDocumentMultiSelect() {
-  const select = $("document-practices");
-  const options = Array.from(select.options);
-  const all = options[0];
-  if (!all) return;
-  const choices = choiceInstances.get(select);
-  const wasAllSelected = select.dataset.allSelected === "true";
-
-  if (all.selected && !wasAllSelected) {
-    if (choices) {
-      options.slice(1).forEach((option) => choices.removeActiveItemsByValue(option.value));
-    } else {
-      options.slice(1).forEach((option) => { option.selected = false; });
-    }
-  } else if (all.selected && wasAllSelected && select.selectedOptions.length > 1) {
-    if (choices) {
-      choices.removeActiveItemsByValue(all.value);
-    } else {
-      all.selected = false;
-    }
-  }
-
-  if (!select.selectedOptions.length) {
-    if (choices) {
-      choices.setChoiceByValue(all.value);
-    } else {
-      all.selected = true;
-    }
-  }
-
-  select.dataset.allSelected = String(all.selected);
 }
 
 function renderDocumentHistory() {
@@ -1863,9 +1824,9 @@ function documentRequest(type) {
     if (!practiceId) return null;
     query.set("practice_id", practiceId);
   } else {
-    Array.from($("document-practices").selectedOptions).forEach((option) => {
-      if (option.value !== SELECT_ALL_PRACTICES_VALUE) query.append("practice_ids", option.value);
-    });
+    const practiceIds = Array.from($("document-practices").selectedOptions).map((option) => option.value);
+    if (!practiceIds.length) return null;
+    practiceIds.forEach((id) => query.append("practice_ids", id));
   }
   const queryString = query.toString();
   return `${config.endpoint}${queryString ? `?${queryString}` : ""}`;
@@ -1925,7 +1886,7 @@ function submitDocument(event) {
   if ($("document-submit").dataset.busy === "true") return;
   const urlRequest = documentRequest(type);
   if (!urlRequest) {
-    showInline("document-message", "Выберите практику для формирования направлений.", true);
+    showInline("document-message", "Выберите хотя бы одну практику для формирования документа.", true);
     return;
   }
   const entry = {
@@ -2177,7 +2138,6 @@ function bindEvents() {
   document.querySelectorAll('input[name="document_type"]').forEach((input) => {
     input.addEventListener("change", updateDocumentPracticeControl);
   });
-  $("document-practices").addEventListener("change", handleDocumentMultiSelect);
   $("document-form").addEventListener("submit", submitDocument);
 
   bindTemplateCards();

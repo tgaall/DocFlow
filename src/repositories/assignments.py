@@ -248,6 +248,7 @@ class AssignmentRepository:
         supervisor_id: int | None = None,
         type_of_study: str | None = None,
         payment_type: str | None = None,
+        practice_form: str | None = None,
     ) -> list[Assignment]:
         """Create or update this practice's assignment for every student in a group."""
         try:
@@ -290,6 +291,7 @@ class AssignmentRepository:
                     assignment.supervisor_id = supervisor_id
                     assignment.type_of_study = type_of_study
                     assignment.payment_type = payment_type
+                    assignment.practice_form = practice_form
                 else:
                     assignment = Assignment(
                         student_id=student.id,
@@ -298,6 +300,7 @@ class AssignmentRepository:
                         supervisor_id=supervisor_id,
                         type_of_study=type_of_study,
                         payment_type=payment_type,
+                        practice_form=practice_form,
                     )
                     self.session.add(assignment)
                 assignments.append(assignment)
@@ -398,6 +401,7 @@ class AssignmentRepository:
                     "student_id": student.id,
                     "full_name": student.full_name,
                     "group": group.name,
+                    "type_of_study": student.type_of_study or "",
                     "org_display": organization_display,
                     "practice_type": practice.type if practice else "",
                     "start_date": (
@@ -410,9 +414,13 @@ class AssignmentRepository:
                         if practice and practice.end_date
                         else ""
                     ),
-                    "practice_form": student.type_of_study or "",
+                    "practice_form": (assignment.practice_form or "") if assignment else "",
                     "payment_type": assignment.payment_type if assignment else "",
-                    "supervisor": supervisor.full_name if supervisor else "",
+                    "supervisor": (
+                        f"{supervisor.position} {supervisor.full_name}"
+                        if supervisor
+                        else ""
+                    ),
                 }
             )
 
