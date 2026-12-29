@@ -6,3 +6,4 @@ practice.db
 .gitignore
 TheTask.md
 docs/
+.env
